@@ -30,6 +30,39 @@ class PosicaoStreamTest {
         doReturn(dto("DESATUALIZADA")).when(gps).consultar(1L,"uid");s.abrir(1L,"uid",clock.instant().plusSeconds(600));assertEquals(1,s.quantidade());
         when(gps.consultar(1L,"uid")).thenReturn(dto("FINALIZADA"));s.atualizar();assertEquals(0,s.quantidade());
     }
+    @Test void consultaLentaDeUmCanalNaoBloqueiaNovaConexao() throws Exception {
+        var gps = mock(PosicaoViagemService.class);
+        var clock = new Tempo();
+        var s = new PosicaoStreamService(gps, clock);
+        var iniciou = new java.util.concurrent.CountDownLatch(1);
+        var liberar = new java.util.concurrent.CountDownLatch(1);
+        var bloquear = new java.util.concurrent.atomic.AtomicBoolean(false);
+        s.abrirContexto("U:lento", clock.instant().plusSeconds(60), () -> {
+            if (bloquear.get()) {
+                iniciou.countDown();
+                try {
+                    if (!liberar.await(3, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("Teste expirou");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
+            return new PosicaoStreamService.Atualizacao("ATUALIZADA", dto("ATUALIZADA"));
+        });
+        bloquear.set(true);
+        var polling = java.util.concurrent.CompletableFuture.runAsync(s::atualizar);
+        try {
+            assertTrue(iniciou.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+                s.abrirContexto("U:novo", clock.instant().plusSeconds(60),
+                    () -> new PosicaoStreamService.Atualizacao("ATUALIZADA", dto("ATUALIZADA")));
+                assertEquals(2, s.quantidade());
+            });
+        } finally {
+            liberar.countDown();
+            polling.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
     @Test void contextosCompartilhamLimiteERevalidamCredencialSemGuardarSegredo(){
         var gps=mock(PosicaoViagemService.class);var clock=new Tempo();var s=new PosicaoStreamService(gps,clock);
         var permitido=new java.util.concurrent.atomic.AtomicBoolean(true);

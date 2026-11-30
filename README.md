@@ -191,7 +191,7 @@ O redirecionamento de entrada permite ao shell ler o arquivo mesmo se o usuário
 
 ## Homologação e CI
 
-O workflow Backend Tests executa Maven, testes HTTP com identidade simulada, regras de domínio, integração H2, PostgreSQL descartável, migrações e privilégios do banco. A aprovação da CI não substitui testes reais com dois dispositivos, incluindo ida/volta, GPS, concorrência, perda de conexão, autorização por conta e entrega de push. Consulte [evidências de CI](docs/evidencias-homologacao-ci.md), [roteiro operacional](docs/roteiro-operacional-api.md) e [preparação de produção](docs/preparacao-producao.md).
+O workflow Backend Tests executa Maven, testes HTTP com identidade simulada, regras de domínio, integração H2, PostgreSQL descartável, migrações e privilégios do banco. A aprovação da CI não substitui testes reais com dois dispositivos, incluindo ida/volta, GPS, concorrência, perda de conexão, autorização por conta e entrega de push. Consulte [evidências de CI](docs/evidencias-homologacao-ci.md), [roteiro operacional](docs/roteiro-operacional-api.md), [navegação e rastreamento](docs/navegacao-rastreamento.md) e [preparação de produção](docs/preparacao-producao.md).
 
 ## Documentação técnica complementar
 

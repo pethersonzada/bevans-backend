@@ -231,6 +231,23 @@ class OperacaoIntegrationTest {
         assertEquals("MANUAL",audit.getConclusaoModo());assertNull(audit.getConclusaoLatitude());assertEquals("SEM_LOCALIZACAO",audit.getConclusaoGpsEstado());
     }
 
+    @Test void encerramentoPorTurmaExigeExecucaoEsperadaERegrasDaModalidade(){
+        var c=cenario();Long turma=c.turma().getId();String uid=c.dono().getFirebaseUid();
+        Long ida=iniciar(c,"IDA");
+        assertThrows(com.bevans.exception.ConflitoException.class,()->viagens.encerrarRotaEsperada(turma,ida));
+        var r=service.painel(TipoOperacao.VIAGEM,ida,uid).registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM,ida,r.id(),uid,estado(EstadoOperacional.NAO_EMBARCOU,r.versao()));
+        service.concluirIdaPrivada(ida,uid,"Viagem sem embarques");
+        Long volta=iniciar(c,"VOLTA");
+        viagens.encerrarRotaEsperada(turma,ida); // replay não afeta a nova execução
+        assertEquals(volta,viagens.verificarStatusAtual(turma).get("viagemId"));
+        assertThrows(ResponseStatusException.class,()->viagens.encerrarRotaEsperada(turma,volta));
+        var rv=service.painel(TipoOperacao.VIAGEM,volta,uid).registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM,volta,rv.id(),uid,estado(EstadoOperacional.DESEMBARCADO,rv.versao()));
+        viagens.encerrarRotaEsperada(turma,volta);
+        assertEquals("FINALIZADA",viagens.verificarStatusAtual(turma).get("estado"));
+    }
+
     private void assertInicioPublicoBloqueado(Long turmaId, Long rotaId) {
         long operacoesAntes = operacoes.count();
 

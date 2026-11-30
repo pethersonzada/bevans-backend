@@ -143,8 +143,12 @@ class RotaAutorizacaoHttpTest {
             mvc.perform(post("/rota/encerrar")
                     .header("Authorization", "Bearer valido")
                     .param("turmaId", "13"))
+                .andExpect(status().isBadRequest());
+            mvc.perform(post("/rota/encerrar")
+                    .header("Authorization", "Bearer valido")
+                    .param("turmaId", "13").param("viagemId","42"))
                 .andExpect(status().isOk());
         }
-        verify(viagemService).encerrarRota(13L);
+        verify(viagemService).encerrarRotaEsperada(13L,42L);
     }
 }

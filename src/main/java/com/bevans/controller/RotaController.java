@@ -380,8 +380,9 @@ public class RotaController {
     @PreAuthorize("@access.driverOfTurma(#p0)")
     public ResponseEntity<String> encerrarRota(
             @RequestParam Long turmaId,
-            @RequestParam Long viagemId
+            @RequestParam(required=false) Long viagemId
     ) {
+        if(viagemId==null||viagemId<=0)throw new IllegalArgumentException("Informe a viagem esperada.");
         viagemService.encerrarRotaEsperada(turmaId,viagemId);
 
 

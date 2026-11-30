@@ -231,6 +231,30 @@ class OperacaoIntegrationTest {
         assertEquals("MANUAL",audit.getConclusaoModo());assertNull(audit.getConclusaoLatitude());assertEquals("SEM_LOCALIZACAO",audit.getConclusaoGpsEstado());
     }
 
+    @Test void concluirIdaColetivaSemGpsResolveEmbarcadosEPendentesSemFalsosDesembarques(){
+        var c=cenario();var outro=passageiroAdicional(c,-8.15);var ausente=passageiroAdicional(c,-8.16);
+        Long id=iniciar(c,"IDA");String uid=c.dono().getFirebaseUid();
+        var rs=service.painel(TipoOperacao.VIAGEM,id,uid).registros();
+        var embarcado=rs.stream().filter(r->r.alunoId().equals(c.aluno().getId())).findFirst().orElseThrow();
+        var pendente=rs.stream().filter(r->r.alunoId().equals(outro.getId())).findFirst().orElseThrow();
+        var naoFoi=rs.stream().filter(r->r.alunoId().equals(ausente.getId())).findFirst().orElseThrow();
+        service.alterarDono(TipoOperacao.VIAGEM,id,embarcado.id(),uid,estado(EstadoOperacional.EMBARCADO,embarcado.versao()));
+        service.alterarDono(TipoOperacao.VIAGEM,id,naoFoi.id(),uid,estado(EstadoOperacional.NAO_EMBARCOU,naoFoi.versao()));
+        assertThrows(AccessDeniedException.class,()->service.concluirIdaColetiva(id,c.aluno().getFirebaseUid()));
+        service.concluirIdaColetiva(id,uid);service.concluirIdaColetiva(id,uid);
+        var atual=service.painel(TipoOperacao.VIAGEM,id,uid);
+        assertEquals(1,atual.contadores().desembarcados());assertEquals(2,atual.contadores().naoEmbarcaram());
+        assertEquals(0,atual.contadores().aguardando());assertEquals(0,atual.contadores().naVan());
+        assertEquals(2,service.historico(TipoOperacao.VIAGEM,id,embarcado.id(),uid).size());
+        assertEquals(1,service.historico(TipoOperacao.VIAGEM,id,pendente.id(),uid).size());
+        assertEquals(1,service.historico(TipoOperacao.VIAGEM,id,naoFoi.id(),uid).size());
+        var audit=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow();
+        assertEquals("MANUAL",audit.getConclusaoModo());assertNull(audit.getConclusaoLatitude());
+        assertEquals("FINALIZADA",viagens.verificarStatusAtual(c.turma().getId()).get("estado"));
+        Long volta=iniciar(c,"VOLTA");assertThrows(ResponseStatusException.class,()->service.concluirIdaColetiva(volta,uid));
+        service.concluirIdaColetiva(id,uid);assertEquals(volta,viagens.verificarStatusAtual(c.turma().getId()).get("viagemId"));
+    }
+
     @Test void encerramentoPorTurmaExigeExecucaoEsperadaERegrasDaModalidade(){
         var c=cenario();Long turma=c.turma().getId();String uid=c.dono().getFirebaseUid();
         Long ida=iniciar(c,"IDA");

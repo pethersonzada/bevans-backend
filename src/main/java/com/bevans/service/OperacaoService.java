@@ -62,25 +62,38 @@ public class OperacaoService {
         concluirIdaPrivada(ref,uid,null);
     }
     @Transactional public void concluirIdaPrivada(Long ref,String uid,String motivo){
+        concluirIda(ref,uid,motivo,false);
+    }
+    /** O toque explícito do motorista confirma a saída dos embarcados e a ausência dos
+     * que ainda aguardavam. GPS é evidência de auditoria, não condição para esse comando. */
+    @Transactional public void concluirIdaColetiva(Long ref,String uid){
+        concluirIda(ref,uid,null,true);
+    }
+    private void concluirIda(Long ref,String uid,String motivo,boolean coletivo){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);dono(o,uid);validarIdaPrivada(o);
         if("FINALIZADA".equals(o.viagem.getStatus()))return;
         if(!ativa(o))throw conflito("Viagem não está ativa.");
         if(motivo!=null&&(motivo.isBlank()||motivo.trim().length()>500))
             throw new IllegalArgumentException("Informe o motivo do encerramento manual (até 500 caracteres).");
-        boolean manual=motivo!=null;
         var pos=gpsViagem.consultar(ref,uid);
         var distancia=distanciaGpsDestino(pos,destinoIda(ref,uid));
+        boolean manual=motivo!=null||(coletivo&&(distancia==null||distancia>RAIO_CHEGADA_METROS));
+        if(coletivo&&manual)motivo="Encerramento coletivo confirmado pelo motorista; GPS fora da área ou indisponível.";
         if(!manual&&(distancia==null||distancia>RAIO_CHEGADA_METROS))
             throw conflito("GPS fora da área de chegada ou indisponível. Atualize e confirme o encerramento manual com motivo.");
         var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         for(var r:rs)em.refresh(r);
-        if(rs.stream().anyMatch(r->r.estado==EstadoOperacional.AGUARDANDO))
+        if(!coletivo&&rs.stream().anyMatch(r->r.estado==EstadoOperacional.AGUARDANDO))
             throw conflito("Resolva passageiros aguardando antes de encerrar.");
-        if(manual&&rs.stream().anyMatch(r->r.estado==EstadoOperacional.EMBARCADO))
+        if(!coletivo&&manual&&rs.stream().anyMatch(r->r.estado==EstadoOperacional.EMBARCADO))
             throw conflito("Há passageiros na van: confirme desembarques antes de encerrar manualmente.");
         String autor="USUARIO:"+usuario(uid).getId();
-        for(var r:rs)if(r.estado==EstadoOperacional.EMBARCADO)
-            alterar(o,r,new OperacaoDTO.Alteracao(EstadoOperacional.DESEMBARCADO,false,r.versao,null),autor,"MOTORISTA",true);
+        for(var r:rs){
+            if(r.estado==EstadoOperacional.EMBARCADO)
+                alterar(o,r,new OperacaoDTO.Alteracao(EstadoOperacional.DESEMBARCADO,false,r.versao,null),autor,"MOTORISTA",true);
+            else if(coletivo&&r.estado==EstadoOperacional.AGUARDANDO)
+                alterar(o,r,new OperacaoDTO.Alteracao(EstadoOperacional.NAO_EMBARCOU,false,r.versao,null),autor,"MOTORISTA",true);
+        }
         o.registrarConclusaoIda(manual?"MANUAL":"GPS",manual?motivo.trim():null,autor,clock.instant(),
             pos.estado(),pos.latitude(),pos.longitude(),pos.precisao(),pos.observadoEm(),distancia);
         operacoes.saveAndFlush(o);

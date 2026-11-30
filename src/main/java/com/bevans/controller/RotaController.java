@@ -379,9 +379,10 @@ public class RotaController {
     @PostMapping("/encerrar")
     @PreAuthorize("@access.driverOfTurma(#p0)")
     public ResponseEntity<String> encerrarRota(
-            @RequestParam Long turmaId
+            @RequestParam Long turmaId,
+            @RequestParam Long viagemId
     ) {
-        viagemService.encerrarRota(turmaId);
+        viagemService.encerrarRotaEsperada(turmaId,viagemId);
 
 
         return ResponseEntity.ok(

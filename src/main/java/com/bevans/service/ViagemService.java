@@ -140,6 +140,22 @@ public class ViagemService {
         if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Viagem("INICIADA",novaViagem.getId()));
     }
 
+    /** Entrada HTTP: a identidade e a validação operacional são conferidas sob o lock da turma. */
+    @Transactional
+    public void encerrarRotaEsperada(Long turmaId, Long viagemId) {
+        if(viagemId==null||viagemId<=0)throw new IllegalArgumentException("Informe a viagem esperada.");
+        turmaRepository.lockById(turmaId).orElseThrow(()->new RecursoNaoEncontradoException("Turma não encontrada."));
+        var viagem=viagemRepository.findById(viagemId).orElseThrow(()->new RecursoNaoEncontradoException("Viagem não encontrada."));
+        if(!java.util.Objects.equals(viagem.getTurma().getId(),turmaId))throw new ConflitoException("Viagem de outra turma.");
+        if("FINALIZADA".equals(viagem.getStatus()))return;
+        var ativa=viagemRepository.findFirstByTurmaIdAndStatus(turmaId,"EM_ANDAMENTO").orElse(null);
+        if(ativa==null||!java.util.Objects.equals(ativa.getId(),viagemId))throw new ConflitoException("A viagem mudou. Atualize antes de encerrar.");
+        if("PRIVADA".equals(viagem.getModalidade())&&"IDA".equals(viagem.getSentido()))
+            throw new ConflitoException("Use a conclusão auditada da ida ou cancele a viagem.");
+        if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Viagem("VALIDAR_ENCERRAMENTO",viagemId));
+        encerrarRota(turmaId);
+    }
+
     @Transactional
     public void encerrarRota(Long turmaId) {
         turmaRepository.lockById(turmaId).orElseThrow(()->new RecursoNaoEncontradoException("Turma não encontrada."));

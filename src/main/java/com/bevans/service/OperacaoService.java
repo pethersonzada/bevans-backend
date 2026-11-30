@@ -110,7 +110,15 @@ public class OperacaoService {
         else ciclo(TipoOperacao.EXCURSAO,e.id(),e.tipo());
     }
     private void ciclo(TipoOperacao tipo,Long id,String evento){
-        var o=operacoes.findByTipoAndReferenciaId(tipo,id).orElse(null);if(o==null)return;
+        var o=operacoes.findByTipoAndReferenciaId(tipo,id).orElse(null);
+        if("VALIDAR_ENCERRAMENTO".equals(evento)){
+            if(o==null)throw conflito("Controle operacional indisponível.");
+            if(tipo==TipoOperacao.VIAGEM&&"PRIVADA".equals(o.viagem.getModalidade())&&
+                registros.countByOperacaoIdAndEstado(o.id,EstadoOperacional.AGUARDANDO)>0)
+                throw conflito("Resolva passageiros aguardando antes de encerrar.");
+            return;
+        }
+        if(o==null)return;
         if("VALIDAR_FIM".equals(evento)){if(registros.countByOperacaoIdAndEstado(o.id,EstadoOperacional.EMBARCADO)>0)throw conflito("Há passageiros na van: confirme desembarques antes de encerrar.");return;}
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_"+evento,"CICLO:"+o.id+":"+evento));
     }

@@ -10,8 +10,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -21,12 +26,19 @@ import org.springframework.web.server.ResponseStatusException;
 public class MatrizViariaMapbox {
     private final boolean enabled;
     private final String token;
-    private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    private final HttpClient client;
     private final ObjectMapper json=new ObjectMapper();
 
+    @Autowired
     public MatrizViariaMapbox(@Value("${APP_MAPBOX_MATRIX_ENABLED:false}") boolean enabled,
                              @Value("${APP_MAPBOX_MATRIX_TOKEN:}") String token){
-        this.enabled=enabled;this.token=token.trim();
+        this(enabled, token, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+    }
+
+    MatrizViariaMapbox(boolean enabled, String token, HttpClient client) {
+        this.enabled = enabled;
+        this.token = token.trim();
+        this.client = client;
     }
     public boolean habilitada(){return enabled;}
 
@@ -46,32 +58,76 @@ public class MatrizViariaMapbox {
         // Um pedido para até 25 pontos; acima disso, blocos de até 12 origens
         // e 12 destinos respeitam o limite de 25 coordenadas por requisição.
         long prazo=System.nanoTime()+Duration.ofSeconds(12).toNanos();
-        if(n>1){
-            int bloco=n<=25?n:12;
-            for(int i=0;i<n;i+=bloco)for(int j=0;j<n;j+=bloco){
-                var origens=unicos.subList(i,Math.min(i+bloco,n));
-                var destinos=unicos.subList(j,Math.min(j+bloco,n));
-                var pontos=new ArrayList<>(new LinkedHashSet<>(origens));for(var p:destinos)if(!pontos.contains(p))pontos.add(p);
-                if(pontos.size()==1)continue;
-                String src=origens.stream().map(p->String.valueOf(pontos.indexOf(p))).collect(Collectors.joining(";"));
-                String dst=destinos.stream().map(p->String.valueOf(pontos.indexOf(p))).collect(Collectors.joining(";"));
-                String endereco="https://api.mapbox.com/directions-matrix/v1/mapbox/driving/"+String.join(";",pontos)
-                    +"?annotations=duration&sources="+src+"&destinations="+dst+"&access_token="+URLEncoder.encode(token,StandardCharsets.UTF_8);
-                long restante=prazo-System.nanoTime();
-                if(restante<=0)throw indisponivel("Tempo limite ao calcular a rota pelas ruas.");
-                try{
-                    var req=HttpRequest.newBuilder(URI.create(endereco)).timeout(Duration.ofNanos(restante)).GET().build();
-                    var resp=client.send(req,HttpResponse.BodyHandlers.ofString());
-                    if(resp.statusCode()!=200)throw indisponivel("Serviço de matriz viária indisponível (HTTP "+resp.statusCode()+").");
-                    var parte=interpretar(json.readTree(resp.body()),origens.size(),destinos.size());
-                    for(int a=0;a<origens.size();a++)for(int b=0;b<destinos.size();b++)custo[i+a][j+b]=parte[a][b];
-                }catch(InterruptedException e){Thread.currentThread().interrupt();throw indisponivel("Cálculo de rota interrompido.");}
-                catch(java.io.IOException|IllegalArgumentException e){throw indisponivel("Não foi possível consultar a matriz viária.");}
-            }
-        }
+        if (n > 1) preencherCusto(unicos, custo, prazo);
         long[][] resultado=new long[lats.length][lats.length];
         for(int i=0;i<mapa.length;i++)for(int j=0;j<mapa.length;j++)resultado[i][j]=custo[mapa[i]][mapa[j]];
         return resultado;
+    }
+
+    private record Bloco(int linha, int coluna, int linhas, int colunas,
+            CompletableFuture<HttpResponse<String>> resposta) {}
+
+    private void preencherCusto(List<String> unicos, long[][] custo, long prazo) {
+        int n = unicos.size();
+        int tamanho = n <= 25 ? n : 12;
+        // Duas requisições em voo por cálculo, com o mesmo orçamento de tempo
+        // da matriz inteira. Preserva o número de blocos e os custos direcionais.
+        var emVoo = new ArrayList<Bloco>(2);
+        try {
+            for (int i = 0; i < n; i += tamanho) {
+                for (int j = 0; j < n; j += tamanho) {
+                    var origens = unicos.subList(i, Math.min(i + tamanho, n));
+                    var destinos = unicos.subList(j, Math.min(j + tamanho, n));
+                    var pontos = new ArrayList<>(new LinkedHashSet<>(origens));
+                    for (String ponto : destinos) if (!pontos.contains(ponto)) pontos.add(ponto);
+                    if (pontos.size() == 1) continue;
+                    String src = indices(origens, pontos);
+                    String dst = indices(destinos, pontos);
+                    String url = "https://api.mapbox.com/directions-matrix/v1/mapbox/driving/" + String.join(";", pontos)
+                        + "?annotations=duration&sources=" + src + "&destinations=" + dst
+                        + "&access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+                    var req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofNanos(tempoRestante(prazo))).GET().build();
+                    emVoo.add(new Bloco(i, j, origens.size(), destinos.size(),
+                        client.sendAsync(req, HttpResponse.BodyHandlers.ofString())));
+                    if (emVoo.size() == 2) receberBloco(emVoo.removeFirst(), custo, prazo);
+                }
+            }
+            if (!emVoo.isEmpty()) receberBloco(emVoo.removeFirst(), custo, prazo);
+        } finally {
+            emVoo.forEach(bloco -> bloco.resposta().cancel(true));
+        }
+    }
+
+    private String indices(List<String> selecionados, List<String> pontos) {
+        return selecionados.stream().map(p -> String.valueOf(pontos.indexOf(p))).collect(Collectors.joining(";"));
+    }
+
+    private long tempoRestante(long prazo) {
+        long restante = prazo - System.nanoTime();
+        if (restante <= 0) throw indisponivel("Tempo limite ao calcular a rota pelas ruas.");
+        return restante;
+    }
+
+    private void receberBloco(Bloco bloco, long[][] custo, long prazo) {
+        try {
+            var resposta = bloco.resposta().get(tempoRestante(prazo), TimeUnit.NANOSECONDS);
+            if (resposta.statusCode() != 200) {
+                throw indisponivel("Serviço de matriz viária indisponível (HTTP " + resposta.statusCode() + ").");
+            }
+            var parte = interpretar(json.readTree(resposta.body()), bloco.linhas(), bloco.colunas());
+            for (int i = 0; i < bloco.linhas(); i++) {
+                System.arraycopy(parte[i], 0, custo[bloco.linha() + i], bloco.coluna(), bloco.colunas());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw indisponivel("Cálculo de rota interrompido.");
+        } catch (TimeoutException e) {
+            throw indisponivel("Tempo limite ao calcular a rota pelas ruas.");
+        } catch (ExecutionException | java.io.IOException e) {
+            throw indisponivel("Não foi possível consultar a matriz viária.");
+        } finally {
+            if (!bloco.resposta().isDone()) bloco.resposta().cancel(true);
+        }
     }
 
     static long[][] interpretar(JsonNode resposta,int linhas,int colunas){

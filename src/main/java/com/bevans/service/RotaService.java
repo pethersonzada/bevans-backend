@@ -351,8 +351,13 @@ public class RotaService {
             distancias=matrizViaria.calcular(lats,lons);
         }else{
             distancias=new long[n][n];
-            for(int i=0;i<n;i++)for(int j=0;j<n;j++)
-                distancias[i][j]=(long)calcularDistancia(lats[i],lons[i],lats[j],lons[j]);
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    long distancia = (long) calcularDistancia(lats[i], lons[i], lats[j], lons[j]);
+                    distancias[i][j] = distancia;
+                    distancias[j][i] = distancia;
+                }
+            }
         }
 
         // 10. Sentido da viagem.

@@ -17,15 +17,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class PosicaoViagemService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private org.springframework.context.ApplicationEventPublisher eventos;
     private final ViagemRepository viagens;
-    private final TurmaRepository turmas;
     private final UsuarioRepository usuarios;
     private final AlunoTurmaRepository vinculos;
     private final PosicaoViagemRepository posicoes;
     private final EntityManager em;
     private final Clock clock;
-    public PosicaoViagemService(ViagemRepository viagens,TurmaRepository turmas,UsuarioRepository usuarios,
+    public PosicaoViagemService(ViagemRepository viagens,UsuarioRepository usuarios,
             AlunoTurmaRepository vinculos,PosicaoViagemRepository posicoes,EntityManager em,Clock clock){
-        this.viagens=viagens;this.turmas=turmas;this.usuarios=usuarios;this.vinculos=vinculos;
+        this.viagens=viagens;this.usuarios=usuarios;this.vinculos=vinculos;
         this.posicoes=posicoes;this.em=em;this.clock=clock;
     }
     private Viagem viagem(Long id){return viagens.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Viagem não encontrada."));}
@@ -43,9 +42,14 @@ public class PosicaoViagemService {
     private boolean ativo(Viagem v){return "EM_ANDAMENTO".equals(v.getStatus());}
     @Transactional
     public PosicaoDTO enviar(Long id,String uid,PosicaoRequest d){
-        Viagem v=viagem(id);dono(v,usuario(uid));
-        Turma t=turmas.lockById(v.getTurma().getId()).orElseThrow(()->new AccessDeniedException("Turma indisponível."));
-        em.refresh(t,LockModeType.PESSIMISTIC_WRITE);em.refresh(v);dono(v,usuario(uid));
+        Viagem v = viagem(id);
+        Usuario motorista = usuario(uid);
+        dono(v, motorista);
+        // O encerramento serializa pelo mesmo lock da turma. O refresh já
+        // obtém o lock e carrega o estado mais recente na mesma operação.
+        em.refresh(v.getTurma(), LockModeType.PESSIMISTIC_WRITE);
+        em.refresh(v);
+        dono(v, motorista);
         if(!ativo(v))throw new ResponseStatusException(HttpStatus.CONFLICT,"Viagem encerrada.");
         PosicaoViagem p=posicoes.findById(id).orElseGet(PosicaoViagem::new);
         var amostra=RegrasGps.validar(d,p,v.getIniciadaEm(),clock);

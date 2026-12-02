@@ -24,15 +24,29 @@ public class InscricaoExcursaoService {
     @org.springframework.beans.factory.annotation.Value("${APP_INSCRICAO_IDEMPOTENCY_SECRET:}")
     private String segredoIdempotencia;
 
+    private static final long JANELA_IDEMPOTENCIA = 1800;
+    private static final long TOLERANCIA_RELOGIO = 5;
+
+    // Chave com prazo verificável, mesmo após o expurgo do hash da credencial.
+    private Instant validadeChave(String chave, Instant agora) {
+        if (!chave.matches("[1-9][0-9]{0,11}\\.[A-Za-z0-9_-]{43}"))
+            throw new IllegalArgumentException("Chave de idempotência inválida.");
+        Instant criada = Instant.ofEpochSecond(Long.parseLong(chave.substring(0, chave.indexOf('.'))));
+        if (criada.isAfter(agora.plusSeconds(TOLERANCIA_RELOGIO)))
+            throw new IllegalArgumentException("Chave de idempotência inválida.");
+        Instant validade = criada.plusSeconds(JANELA_IDEMPOTENCIA);
+        if (!validade.isAfter(agora))
+            throw conflito("A tentativa anterior expirou. Inicie uma nova solicitação.");
+        return validade;
+    }
+
     private String tokenIdempotente(String convite, String chave) {
-        try { TokensExcursao.hash(chave); }
-        catch (IllegalArgumentException ex) { throw new IllegalArgumentException("Chave de idempotência inválida."); }
         try {
             byte[] segredo = Base64.getUrlDecoder().decode(Objects.toString(segredoIdempotencia,""));
             if (segredo.length < 32) throw new IllegalStateException("Segredo de idempotência ausente.");
             var mac = javax.crypto.Mac.getInstance("HmacSHA256");
             mac.init(new javax.crypto.spec.SecretKeySpec(segredo,"HmacSHA256"));
-            byte[] mensagem = ("bevans:inscricao:v1:"+TokensExcursao.hash(convite)+":"+chave).getBytes(StandardCharsets.UTF_8);
+            byte[] mensagem = ("bevans:inscricao:v2:"+TokensExcursao.hash(convite)+":"+chave).getBytes(StandardCharsets.UTF_8);
             return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(mensagem));
         } catch (GeneralSecurityException | IllegalArgumentException | IllegalStateException ex) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Emissão idempotente indisponível.");
@@ -56,7 +70,10 @@ public class InscricaoExcursaoService {
     @Transactional public CredencialInscricaoEmitidaDTO emitirCredencial(String convite,String chaveIdempotencia){
         var v=convites.validar(convite);var e=lock(v.getExcursao().getId());em.refresh(v);convites.validar(convite);aberta(e);
         Instant agora = clock.instant();
-        credenciais.expurgarSemInscricao(e.getId(), agora);
+        Instant validadeChave = chaveIdempotencia == null ? null : validadeChave(chaveIdempotencia, agora);
+        // Uma partida antecipada pode abreviar a validade da credencial. Preserve
+        // o hash expirado até que nenhuma repetição da chave possa ser aceita.
+        credenciais.expurgarSemInscricao(e.getId(), agora.minusSeconds(JANELA_IDEMPOTENCIA + TOLERANCIA_RELOGIO));
         String token=chaveIdempotencia==null?TokensExcursao.gerar():tokenIdempotente(convite,chaveIdempotencia);
         if (chaveIdempotencia != null) {
             var anterior=credenciais.findByTokenHash(TokensExcursao.hash(token)).orElse(null);
@@ -68,7 +85,8 @@ public class InscricaoExcursaoService {
         }
         if(credenciais.countByExcursaoIdAndExpiraEmAfter(e.getId(), agora)>=2000)
             throw conflito("Limite de credenciais vigentes nesta excursão.");
-        Instant validade=agora.plusSeconds(1800);
+        Instant validade=agora.plusSeconds(JANELA_IDEMPOTENCIA);
+        if(validadeChave != null && validadeChave.isBefore(validade)) validade = validadeChave;
         if(validade.isAfter(e.getPartidaEm()))validade=e.getPartidaEm();
         var c=new CredencialInscricaoExcursao();c.criar(e,TokensExcursao.hash(token),validade);credenciais.saveAndFlush(c);
         return new CredencialInscricaoEmitidaDTO(token,validade);

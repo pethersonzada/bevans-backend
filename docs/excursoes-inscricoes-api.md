@@ -6,7 +6,22 @@
 2. `POST /publico/excursoes/credenciais` com o mesmo header emite uma credencial
    individual aleatória de 256 bits. Guardá-la **antes** de enviar o cadastro;
    só o hash fica no banco. Esta emissão não reserva vagas e vale 30 minutos,
-   limitada à partida. Até 2000 credenciais emitidas por excursão (inclui antigas).
+   limitada à partida. Até 2000 credenciais vigentes por excursão. Credenciais
+   expiradas sem inscrição são expurgadas na emissão após uma retenção de 1805
+   segundos; não ocupam a quota durante a retenção.
+
+   Opcionalmente envie `Idempotency-Key` no formato
+   `<epoch Unix em segundos>.<32 bytes aleatórios em base64url sem padding>`
+   (43 caracteres na parte aleatória). Gere uma chave por tentativa com um
+   gerador criptográfico, preserve-a de forma privada e repita exatamente a mesma
+   chave em caso de perda da resposta. A chave vale 30 minutos desde sua criação,
+   com tolerância de 5 segundos para relógio adiantado. A mesma chave e convite
+   devolvem a mesma credencial enquanto vigentes; tentativa expirada retorna 409
+   e exige nova chave. Não compartilhar nem registrar esse header. A emissão
+   idempotente exige `APP_INSCRICAO_IDEMPOTENCY_SECRET` com pelo menos 32 bytes
+   aleatórios em base64url sem padding, estável entre reinícios e instâncias.
+   Sem o header, a emissão aleatória permanece disponível. O formato anterior
+   sem timestamp não é aceito.
 3. `POST /publico/excursoes/inscricoes`, headers `X-Convite` e `X-Inscricao`
    (credencial do passo 2), body abaixo. Uma credencial só cria uma inscrição.
 4. `GET /publico/excursoes/inscricao` ou `DELETE` no mesmo caminho, somente header

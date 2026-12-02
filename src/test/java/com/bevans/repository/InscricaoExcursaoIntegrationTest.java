@@ -25,12 +25,41 @@ class InscricaoExcursaoIntegrationTest {
 
     @Test void mesmaChaveIdempotenteRetornaMesmaCredencialSemCompartilharEntreVisitantes() {
         var c=cenario(2,ModoColetaExcursao.PORTA_A_PORTA);
-        String chave=TokensExcursao.gerar();
+        String chave=chaveIdempotente();
         var a=service.emitirCredencial(c.convite().token(),chave);
         var b=service.emitirCredencial(c.convite().token(),chave);
-        var outro=service.emitirCredencial(c.convite().token(),TokensExcursao.gerar());
+        var outro=service.emitirCredencial(c.convite().token(),chaveIdempotente());
         assertEquals(a.token(),b.token());assertNotEquals(a.token(),outro.token());
         assertEquals(2,credenciais.countByExcursaoId(c.id()));
+    }
+
+    private String chaveIdempotente(){return clock.instant().getEpochSecond()+"."+TokensExcursao.gerar();}
+
+    @Test void chaveExpiradaNaoReemiteTokenMesmoAposExpurgo() {
+        var c=cenario(2,ModoColetaExcursao.PORTA_A_PORTA);
+        String chave=chaveIdempotente();
+        var a=service.emitirCredencial(c.convite().token(),chave);
+        ((ConviteExcursaoIntegrationTest.Relogio)clock).agora=clock.instant().plusSeconds(1801);
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.emitirCredencial(c.convite().token(),chave)).getStatusCode().value());
+        ((ConviteExcursaoIntegrationTest.Relogio)clock).agora=clock.instant().plusSeconds(1806);
+        var nova=service.emitirCredencial(c.convite().token(),chaveIdempotente());
+        assertTrue(credenciais.findByTokenHash(TokensExcursao.hash(a.token())).isEmpty());
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.emitirCredencial(c.convite().token(),chave)).getStatusCode().value());
+        assertNotEquals(a.token(),nova.token());
+        assertEquals(1,credenciais.countByExcursaoId(c.id()));
+    }
+
+    @Test void credencialExpiradaAntesDaChaveNaoRessuscita() {
+        var c=cenario(2,ModoColetaExcursao.PORTA_A_PORTA);
+        String chave=chaveIdempotente();
+        var a=service.emitirCredencial(c.convite().token(),chave);
+        var registro=credenciais.findByTokenHash(TokensExcursao.hash(a.token())).orElseThrow();
+        registro.prolongar(clock.instant().plusSeconds(10));
+        credenciais.saveAndFlush(registro);
+        ((ConviteExcursaoIntegrationTest.Relogio)clock).agora=clock.instant().plusSeconds(11);
+        service.emitirCredencial(c.convite().token());
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.emitirCredencial(c.convite().token(),chave)).getStatusCode().value());
+        assertTrue(credenciais.findByTokenHash(TokensExcursao.hash(a.token())).isPresent());
     }
 
     @Test void credenciaisExpiradasSemInscricaoNaoConsomemLimite() {
@@ -39,7 +68,7 @@ class InscricaoExcursaoIntegrationTest {
         var antigas = new ArrayList<CredencialInscricaoExcursao>();
         for (int i=0;i<2000;i++) {
             var credencial = new CredencialInscricaoExcursao();
-            credencial.criar(excursao, TokensExcursao.hash(TokensExcursao.gerar()), clock.instant().minusSeconds(1));
+            credencial.criar(excursao, TokensExcursao.hash(TokensExcursao.gerar()), clock.instant().minusSeconds(1806));
             antigas.add(credencial);
         }
         credenciais.saveAllAndFlush(antigas);

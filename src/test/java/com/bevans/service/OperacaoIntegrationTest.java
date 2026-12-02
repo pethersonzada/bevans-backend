@@ -129,6 +129,47 @@ class OperacaoIntegrationTest {
                 new OrdemRoteiroDTO.Pedido("fixture", inversa, "SALVAR")));
     }
 
+    @Test void previaOficialEditorEPartidaManualUsamUmaUnicaPropostaViaria() {
+        var c = cenario();
+        var adicional = passageiroAdicional(c, -8.14);
+        Long turma = c.turma().getId();
+        String uid = c.dono().getFirebaseUid();
+        // Da garagem, o segundo passageiro é viariamente mais conveniente,
+        // embora o primeiro esteja geometricamente mais próximo.
+        long[][] custos = {{0,20,1,40},{30,0,20,1},{30,1,0,20},{20,10,10,0}};
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doReturn(custos).when(matrizViaria).calcular(
+                org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        var esperada = List.of("ORIGEM","PASSAGEIRO:"+adicional.getId(),"PASSAGEIRO:"+c.aluno().getId(),"DESTINO");
+        assertEquals(esperada, SequenciaOperacional.chaves(coletas.planejar(turma,"IDA",uid,true)));
+        var editor = service.previaOrdem(turma,"IDA",null,uid);
+        assertEquals("VIARIA",editor.fonteSugestao());
+        assertEquals("SUGERIDA_OFICIAL",editor.origem());
+        assertEquals(esperada,editor.sugerida());
+        assertEquals(esperada,editor.itens().stream().map(OrdemRoteiroDTO.Item::chave).toList());
+        service.salvarPreviaOrdem(turma,"IDA",null,uid,new OrdemRoteiroDTO.Pedido(editor.versao(),editor.sugerida(),"SALVAR"));
+        assertEquals(esperada,SequenciaOperacional.chaves(service.roteiroViagem(iniciar(c,"IDA"),uid)));
+        org.mockito.Mockito.verify(matrizViaria).calcular(
+                org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+    }
+
+    @Test void limiteDaMatrizProduzSugestaoExplicitamenteAproximadaNoEditor() {
+        var c = cenario(); passageiroAdicional(c,-8.14);
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doAnswer(invocacao -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Orçamento Matrix atingido.");
+        }).when(matrizViaria).calcular(org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        var previa = service.previaOrdem(c.turma().getId(),"VOLTA",null,c.dono().getFirebaseUid());
+        assertEquals("APROXIMADA",previa.fonteSugestao());
+        assertEquals("SUGERIDA_LOCAL",previa.origem());
+        assertEquals(4,previa.sugerida().size());
+        assertEquals(503, assertThrows(ResponseStatusException.class,()->iniciar(c,"VOLTA")).getStatusCode().value());
+    }
+
     @Test void rascunhoDoDiaComNovoPassageiroPodeSerRevistoSemPerderNinguem() {
         var c = cenario();
         String uid = c.dono().getFirebaseUid();

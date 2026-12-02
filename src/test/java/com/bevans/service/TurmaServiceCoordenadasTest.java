@@ -24,7 +24,6 @@ class TurmaServiceCoordenadasTest {
     @Mock UsuarioRepository usuarios;
     @Mock AlunoTurmaRepository vinculos;
     @Mock ViagemRepository viagens;
-    @Mock GeocodingService geocoding;
     @Mock jakarta.persistence.EntityManager entityManager;
 
     TurmaService service;
@@ -32,7 +31,7 @@ class TurmaServiceCoordenadasTest {
     @BeforeEach
     void configurar() {
         service = new TurmaService(
-                turmas, usuarios, vinculos, viagens, geocoding, entityManager
+                turmas, usuarios, vinculos, viagens, entityManager
         );
     }
 
@@ -71,7 +70,6 @@ class TurmaServiceCoordenadasTest {
         assertEquals(-8.31, resultado.getDestinoLatitude());
         assertEquals(-35.98, resultado.getDestinoLongitude());
 
-        verifyNoInteractions(geocoding);
         verify(turmas).save(turma);
     }
 
@@ -89,7 +87,6 @@ class TurmaServiceCoordenadasTest {
         );
 
         verify(turmas, never()).save(any(Turma.class));
-        verifyNoInteractions(geocoding);
     }
 
     @Test
@@ -138,7 +135,6 @@ class TurmaServiceCoordenadasTest {
         assertEquals(-8.30, resultado.getDestinoLatitude());
         assertEquals(-35.99, resultado.getDestinoLongitude());
 
-        verifyNoInteractions(geocoding);
         verify(turmas).save(turma);
     }
 
@@ -193,7 +189,6 @@ Turma turma = new Turma();
         assertNull(salva.getOrigemLatitude());
         assertNull(salva.getDestinoLatitude());
         verify(turmas).save(nova);
-        verifyNoInteractions(geocoding);
     }
 
     @Test
@@ -226,7 +221,6 @@ Turma turma = new Turma();
         assertEquals(-8.30, salva.getDestinoLatitude());
         assertEquals(-35.99, salva.getDestinoLongitude());
         verify(turmas, times(2)).save(turma);
-        verifyNoInteractions(geocoding);
     }
 
 }

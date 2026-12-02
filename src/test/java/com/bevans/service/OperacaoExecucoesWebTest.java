@@ -28,7 +28,7 @@ class OperacaoExecucoesWebTest {
 
     @BeforeEach void criarServico(){
         service = new OperacaoService(null,registros,null,null,null,null,null,null,null,
-                null,null,null,null,inscricoes,credenciais,null,null,clock,null);
+                null,null,inscricoes,credenciais,null,null,clock,null);
     }
 
     private void credencialValida(){

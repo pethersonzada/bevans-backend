@@ -18,7 +18,7 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
-@Import({EmbarqueService.class,RotaPublicaService.class,TurmaService.class,TempoConfig.class,ViagemService.class})
+@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,RoteiroPublicoOperacional.class,EmbarqueService.class,RotaPublicaService.class,TurmaService.class,TempoConfig.class,ViagemService.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class EmbarqueIntegrationTest {
     @Autowired EmbarqueService service;

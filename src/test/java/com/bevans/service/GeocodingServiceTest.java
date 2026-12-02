@@ -27,7 +27,7 @@ class GeocodingServiceTest {
         @SuppressWarnings("unchecked") HttpResponse<String> resposta = mock(HttpResponse.class);
         when(resposta.statusCode()).thenReturn(200);
         when(resposta.body()).thenReturn("{\"results\":[]}");
-        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+        when(http.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
                 .thenAnswer(invocacao -> {
                     HttpRequest req = invocacao.getArgument(0);
                     assertEquals("api.geoapify.com", req.uri().getHost());
@@ -37,7 +37,7 @@ class GeocodingServiceTest {
                     assertTrue(q.contains("city=Cidade+Exemplo"));
                     assertFalse(q.contains("complemento") || q.contains("proximity"));
                     assertEquals(5, req.timeout().orElseThrow().toSeconds());
-                    return resposta;
+                    return CompletableFuture.completedFuture(resposta);
                 });
         var service = new GeocodingService(new GeoapifyGeocodificacao("sintetica", new ObjectMapper(), CLOCK, http), CLOCK, 10, 0);
         var base = new GeocodingService.Base("Rua Exemplo", "123", "Cidade Exemplo");
@@ -63,6 +63,16 @@ class GeocodingServiceTest {
         assertEquals(1, resultados.size());
         assertEquals("endereco", resultados.getFirst().precisao());
         assertTrue(GeoapifyGeocodificacao.interpretar(dados, null).stream().allMatch(r -> r.precisao().equals("aproximada")));
+    }
+
+    @Test void timeoutDoTransporteViraIndisponibilidadeSemVazarResposta() {
+        var http = mock(HttpClient.class);
+        when(http.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(CompletableFuture.failedFuture(new java.net.http.HttpTimeoutException("erro privado")));
+        var service = new GeocodingService(new GeoapifyGeocodificacao("sintetica", new ObjectMapper(), CLOCK, http), CLOCK, 10, 0);
+        var falha = assertThrows(ResponseStatusException.class, () -> service.buscar("uid-fixture", BUSCA));
+        assertEquals(503, falha.getStatusCode().value());
+        assertFalse(falha.getReason().contains("erro privado"));
     }
 
     @Test void protegeEntradaQuotaEBackoff() {

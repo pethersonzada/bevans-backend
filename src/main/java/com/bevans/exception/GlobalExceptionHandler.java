@@ -177,7 +177,15 @@ public class GlobalExceptionHandler {
             WebRequest request
     ) {
         String correlacao = java.util.UUID.randomUUID().toString();
-        log.error("Erro interno; correlacao={}; tipo={}", correlacao, ex.getClass().getSimpleName(), ex);
+        // Registre a origem da falha sem mensagens, causas ou valores da requisição.
+        // O Throwable original pode conter tokens, SQL com valores ou dados pessoais.
+        String pilha = java.util.Arrays.stream(ex.getStackTrace())
+                .limit(24)
+                .map(frame -> frame.getClassName() + "." + frame.getMethodName()
+                        + ":" + frame.getLineNumber())
+                .collect(java.util.stream.Collectors.joining("\n  em "));
+        log.error("Erro interno; correlacao={}; tipo={}; pilha=\n  em {}",
+                correlacao, ex.getClass().getSimpleName(), pilha);
         ResponseEntity<Object> resposta = resposta(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "Erro interno do servidor.",

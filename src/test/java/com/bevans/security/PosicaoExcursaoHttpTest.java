@@ -14,8 +14,9 @@ class PosicaoExcursaoHttpTest extends BaseAutorizacaoHttpTest {
     @Test void conviteNaoPermiteEnviarLocalizacaoEOrganizadorVemDoFirebase()throws Exception{
         mvc.perform(put("/execucoes-excursao/2/localizacao").header("X-Convite","convite").contentType("application/json").content("{}")) .andExpect(status().isUnauthorized());
         try(var ignored=firebase("valido","organizador")){
-            mvc.perform(put("/execucoes-excursao/2/localizacao").header("Authorization","Bearer valido").contentType("application/json").content("{\"amostraId\":\"a\"}")) .andExpect(status().isOk());
-        }verify(service).enviar(eq(2L),eq("organizador"),any());
+            mvc.perform(put("/execucoes-excursao/2/localizacao").header("Authorization","Bearer valido").contentType("application/json").content("{\"amostraId\":\"a\",\"latitude\":-8.2,\"longitude\":-35.8,\"observadoEm\":\"2026-01-01T12:00:00Z\",\"precisao\":5}")) .andExpect(status().isOk());
+            mvc.perform(put("/execucoes-excursao/2/localizacao").header("Authorization","Bearer valido").contentType("application/json").content("{\"amostraId\":\"incompleta\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.campos.latitude").exists());
+        }verify(service,times(1)).enviar(eq(2L),eq("organizador"),any());
     }
     @Test void consultaParticipanteEncaminhaSomenteInscricaoEEnviarPublicamenteNaoEPermitido()throws Exception{
         when(service.consultarParticipante(2L,null)).thenThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));

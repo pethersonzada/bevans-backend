@@ -94,6 +94,22 @@ class RotaAutorizacaoHttpTest {
     }
 
     @Test
+    void inicioIncompletoNaoChegaAoServico() throws Exception {
+        Usuario dono = usuario(1, "MOTORISTA");
+        identidade("motorista-1", dono);
+        turma(13, dono);
+        try (MockedStatic<FirebaseAuth> scope = firebase("valido", "motorista-1")) {
+            mvc.perform(post("/rota/iniciar")
+                    .header("Authorization", "Bearer valido")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"turmaId\":13,\"sentido\":\"IDA\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.campos.modalidade").exists());
+        }
+        verifyNoInteractions(viagemService);
+    }
+
+    @Test
     void motoristaNaoPodeIniciarRotaDeOutro() throws Exception {
         Usuario motorista = usuario(1, "MOTORISTA");
         identidade("motorista-1", motorista);
@@ -102,7 +118,7 @@ class RotaAutorizacaoHttpTest {
             mvc.perform(post("/rota/iniciar")
                     .header("Authorization", "Bearer valido")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"turmaId\":3,\"sentido\":\"IDA\"}"))
+                    .content("{\"turmaId\":3,\"sentido\":\"IDA\",\"modalidade\":\"PRIVADA\"}"))
                 .andExpect(status().isForbidden());
         }
         verifyNoInteractions(viagemService);

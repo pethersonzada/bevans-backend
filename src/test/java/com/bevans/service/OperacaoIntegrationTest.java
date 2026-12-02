@@ -108,6 +108,185 @@ class OperacaoIntegrationTest {
         assertEquals(-8.16,service.roteiroViagem(segunda,uid).get(1).latitude());assertEquals(-8.1,service.roteiroViagem(primeira,uid).get(1).latitude());
     }
 
+    @Test void ordemManualSalvaAntesDaPartidaGanhaDaMatrizEProtegeExtremos() {
+        var c = cenario();
+        var adicional = passageiroAdicional(c, -8.14);
+        Long turma = c.turma().getId();
+        String uid = c.dono().getFirebaseUid();
+        var previa = service.previaOrdem(turma, "IDA", null, uid);
+        var inversa = List.of("ORIGEM", "PASSAGEIRO:" + adicional.getId(), "PASSAGEIRO:" + c.aluno().getId(), "DESTINO");
+        service.salvarPreviaOrdem(turma, "IDA", null, uid, new OrdemRoteiroDTO.Pedido(previa.versao(), inversa, "SALVAR"));
+        assertThrows(ResponseStatusException.class, () -> service.salvarPreviaOrdem(turma, "IDA", null, uid,
+                new OrdemRoteiroDTO.Pedido(previa.versao(), previa.sugerida(), "AUTOMATICA")));
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        Long viagem = iniciar(c, "IDA");
+        assertEquals(inversa, SequenciaOperacional.chaves(service.roteiroViagem(viagem, uid)));
+        org.mockito.Mockito.verify(matrizViaria, org.mockito.Mockito.never()).calcular(
+                org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.any());
+        assertThrows(AccessDeniedException.class, () -> service.ordemAtiva(viagem, c.aluno().getFirebaseUid()));
+        assertThrows(AccessDeniedException.class, () -> service.salvarOrdemAtiva(viagem, c.aluno().getFirebaseUid(),
+                new OrdemRoteiroDTO.Pedido("fixture", inversa, "SALVAR")));
+    }
+
+    @Test void previaOficialEditorEPartidaManualUsamUmaUnicaPropostaViaria() {
+        var c = cenario();
+        var adicional = passageiroAdicional(c, -8.14);
+        Long turma = c.turma().getId();
+        String uid = c.dono().getFirebaseUid();
+        // Da garagem, o segundo passageiro é viariamente mais conveniente,
+        // embora o primeiro esteja geometricamente mais próximo.
+        long[][] custos = {{0,20,1,40},{30,0,20,1},{30,1,0,20},{20,10,10,0}};
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doReturn(custos).when(matrizViaria).calcular(
+                org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        var esperada = List.of("ORIGEM","PASSAGEIRO:"+adicional.getId(),"PASSAGEIRO:"+c.aluno().getId(),"DESTINO");
+        assertEquals(esperada, SequenciaOperacional.chaves(coletas.planejar(turma,"IDA",uid,true)));
+        var editor = service.previaOrdem(turma,"IDA",null,uid);
+        assertEquals("VIARIA",editor.fonteSugestao());
+        assertEquals("SUGERIDA_OFICIAL",editor.origem());
+        assertEquals(esperada,editor.sugerida());
+        assertEquals(esperada,editor.itens().stream().map(OrdemRoteiroDTO.Item::chave).toList());
+        service.salvarPreviaOrdem(turma,"IDA",null,uid,new OrdemRoteiroDTO.Pedido(editor.versao(),editor.sugerida(),"SALVAR"));
+        assertEquals(esperada,SequenciaOperacional.chaves(service.roteiroViagem(iniciar(c,"IDA"),uid)));
+        org.mockito.Mockito.verify(matrizViaria).calcular(
+                org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+    }
+
+    @Test void limiteDaMatrizProduzSugestaoExplicitamenteAproximadaNoEditor() {
+        var c = cenario(); passageiroAdicional(c,-8.14);
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doAnswer(invocacao -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Orçamento Matrix atingido.");
+        }).when(matrizViaria).calcular(org.mockito.ArgumentMatchers.any(double[].class), org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        var previa = service.previaOrdem(c.turma().getId(),"VOLTA",null,c.dono().getFirebaseUid());
+        assertEquals("APROXIMADA",previa.fonteSugestao());
+        assertEquals("SUGERIDA_LOCAL",previa.origem());
+        assertEquals(4,previa.sugerida().size());
+        assertEquals(503, assertThrows(ResponseStatusException.class,()->iniciar(c,"VOLTA")).getStatusCode().value());
+    }
+
+    @Test void rascunhoDoDiaComNovoPassageiroPodeSerRevistoSemPerderNinguem() {
+        var c = cenario();
+        String uid = c.dono().getFirebaseUid();
+        Long turma = c.turma().getId();
+        var anterior = service.previaOrdem(turma, "IDA", null, uid);
+        service.salvarPreviaOrdem(turma, "IDA", null, uid,
+                new OrdemRoteiroDTO.Pedido(anterior.versao(), anterior.sugerida(), "SALVAR"));
+        var novo = passageiroAdicional(c, -8.16);
+        var atual = service.previaOrdem(turma, "IDA", null, uid);
+        assertEquals("RASCUNHO_DESATUALIZADO", atual.origem());
+        assertTrue(atual.sugerida().contains("PASSAGEIRO:" + novo.getId()));
+        service.salvarPreviaOrdem(turma, "IDA", null, uid,
+                new OrdemRoteiroDTO.Pedido(atual.versao(), atual.sugerida(), "SALVAR"));
+        assertEquals("MANUAL", service.previaOrdem(turma, "IDA", null, uid).origem());
+    }
+
+    @Test void reordenarVoltaRespeitaDesembarquesVersaoEAtualizaPosicaoParaPassageiro() {
+        var c = cenario();
+        passageiroAdicional(c, -8.16); passageiroAdicional(c, -8.18);
+        String uid = c.dono().getFirebaseUid();
+        Long viagem = iniciar(c, "VOLTA");
+        var antes = service.ordemAtiva(viagem, uid);
+        var primeiro = service.painel(TipoOperacao.VIAGEM, viagem, uid).registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM, viagem, primeiro.id(), uid, estado(EstadoOperacional.DESEMBARCADO, primeiro.versao()));
+        assertThrows(ResponseStatusException.class, () -> service.salvarOrdemAtiva(viagem, uid,
+                new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR")));
+        var atual = service.ordemAtiva(viagem, uid);
+        var nova = new ArrayList<>(atual.itens().stream().map(OrdemRoteiroDTO.Item::chave).toList());
+        assertFalse(atual.itens().get(1).editavel());
+        Collections.swap(nova, 2, 3);
+        service.salvarOrdemAtiva(viagem, uid, new OrdemRoteiroDTO.Pedido(atual.versao(), nova, "SALVAR"));
+        var painel = service.painel(TipoOperacao.VIAGEM, viagem, uid);
+        assertEquals(1, painel.ordemRevisao());
+        assertEquals(EstadoOperacional.DESEMBARCADO, painel.registros().getFirst().estado());
+        assertEquals(primeiro.id(), painel.registros().getFirst().id());
+        assertEquals(nova, SequenciaOperacional.chaves(service.roteiroViagem(viagem, uid)));
+        assertEquals("Garagem", service.roteiroViagem(viagem, uid).getLast().nome());
+        assertEquals(painel.registros().stream().filter(r->r.alunoId().equals(c.aluno().getId())).findFirst().orElseThrow().ordem(),
+                service.minha(viagem, c.aluno().getFirebaseUid()).ordem());
+    }
+
+    @Test void concorrenciaEntreReordenarEDesembarcarRejeitaAVersaoPerdedora() throws Exception {
+        var c = cenario(); passageiroAdicional(c, -8.17);
+        String uid = c.dono().getFirebaseUid();
+        Long viagem = iniciar(c,"VOLTA");
+        var ordem = service.ordemAtiva(viagem,uid);
+        var chaves = new ArrayList<>(ordem.itens().stream().map(OrdemRoteiroDTO.Item::chave).toList());
+        Collections.swap(chaves,1,2);
+        var primeiro = service.painel(TipoOperacao.VIAGEM,viagem,uid).registros().getFirst();
+        var inicio = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var editar = executor.submit(() -> tentativaConcorrente(inicio, () ->
+                    service.salvarOrdemAtiva(viagem,uid,new OrdemRoteiroDTO.Pedido(ordem.versao(),chaves,"SALVAR"))));
+            var desembarcar = executor.submit(() -> tentativaConcorrente(inicio, () ->
+                    service.alterarDono(TipoOperacao.VIAGEM,viagem,primeiro.id(),uid,
+                            estado(EstadoOperacional.DESEMBARCADO,primeiro.versao()))));
+            inicio.countDown();
+            assertNotEquals(editar.get(10,TimeUnit.SECONDS), desembarcar.get(10,TimeUnit.SECONDS));
+        }
+        var finalizado = service.painel(TipoOperacao.VIAGEM,viagem,uid);
+        assertEquals(2, finalizado.registros().size());
+        assertEquals(1, finalizado.ordemRevisao() + finalizado.contadores().desembarcados());
+    }
+
+    private boolean tentativaConcorrente(CountDownLatch inicio, Runnable acao) throws InterruptedException {
+        assertTrue(inicio.await(5,TimeUnit.SECONDS));
+        try { acao.run(); return true; }
+        catch (ResponseStatusException ex) {
+            assertEquals(409,ex.getStatusCode().value());
+            return false;
+        }
+    }
+
+    @Test void movimentoConfiavelBloqueiaEdicaoNoServidor() {
+        var c = cenario();
+        passageiroAdicional(c, -8.16);
+        String uid = c.dono().getFirebaseUid();
+        Long viagem = iniciar(c, "VOLTA");
+        var antes = service.ordemAtiva(viagem, uid);
+        gpsViagem.enviar(viagem,uid,new PosicaoRequest("movimento", -8.2, -35.2, clock.instant(), 5.0, 6.0));
+        assertTrue(service.ordemAtiva(viagem,uid).emMovimento());
+        var erro = assertThrows(ResponseStatusException.class, () -> service.salvarOrdemAtiva(viagem, uid,
+                new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR")));
+        assertTrue(erro.getReason().contains("Pare"));
+    }
+
+    @Test void preferidaMantemAOrdemRelativaDosPresentesEIncluiNovos() {
+        var c = cenario();
+        var a = passageiroAdicional(c, -8.15);
+        var b = passageiroAdicional(c, -8.17);
+        var ausente = passageiroAdicional(c, -8.19);
+        String uid = c.dono().getFirebaseUid();
+        Long turma = c.turma().getId();
+        var antes = service.previaOrdem(turma, "IDA", null, uid);
+        var salva = List.of("ORIGEM", "PASSAGEIRO:"+b.getId(), "PASSAGEIRO:"+ausente.getId(),
+                "PASSAGEIRO:"+a.getId(), "PASSAGEIRO:"+c.aluno().getId(), "DESTINO");
+        service.salvarPreviaOrdem(turma, "IDA", null, uid, new OrdemRoteiroDTO.Pedido(antes.versao(), salva, "PREFERIDA"));
+        ((Relogio)clock).agora = clock.instant().plusSeconds(86400);
+        passageiroNovoDia(c, c.aluno(), -8.1);
+        passageiroNovoDia(c, a, -8.15);
+        passageiroNovoDia(c, b, -8.17);
+        var novo = passageiroAdicional(c, -8.12);
+        var previa = service.previaOrdem(turma, "IDA", null, uid);
+        assertEquals("PREFERIDA", previa.origem());
+        var efetiva = previa.itens().stream().map(OrdemRoteiroDTO.Item::chave).toList();
+        assertEquals(salva.stream().filter(chave->!chave.equals("PASSAGEIRO:"+ausente.getId())).toList(),
+                efetiva.stream().filter(chave->!chave.equals("PASSAGEIRO:"+novo.getId())).toList());
+        assertTrue(efetiva.contains("PASSAGEIRO:"+novo.getId()));
+    }
+
+    private void passageiroNovoDia(Cenario c, Usuario aluno, double lat) {
+        var endereco = new Endereco(); endereco.setUsuario(aluno); endereco.setLatitude(lat); endereco.setLongitude(-35.1);
+        endereco = enderecos.save(endereco);
+        var p = new Presenca(); p.setTurma(c.turma()); p.setUsuario(aluno); p.setData(LocalDate.now(clock));
+        p.setStatus("IDA"); p.setEnderecoIda(endereco); presencas.save(p);
+    }
+
     @Test void matrizDirecionalConsistenteEntrePreviaPrivadaESnapshot() {
         var c = cenario();
         var segundo = passageiroAdicional(c, -8.15);

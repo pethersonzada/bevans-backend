@@ -1,4 +1,5 @@
 package com.bevans.controller;
+import com.bevans.dto.OrdemRoteiroDTO;
 import com.bevans.dto.OperacaoDTO;
 import com.bevans.model.TipoOperacao;
 import com.bevans.security.AccessPolicy;
@@ -18,6 +19,21 @@ public class OperacaoController {
     }
     @PostMapping("/VIAGEM/{ref}/concluir-ida-coletiva") public ResponseEntity<Void> concluirIdaColetiva(@PathVariable Long ref){
         service.concluirIdaColetiva(ref,access.uid());return ResponseEntity.noContent().build();
+    }
+    @GetMapping("/VIAGEM/{ref}/ordem") public ResponseEntity<OrdemRoteiroDTO> ordemAtiva(@PathVariable Long ref) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ordemAtiva(ref,access.uid()));
+    }
+    @PutMapping("/VIAGEM/{ref}/ordem") public ResponseEntity<Void> salvarOrdemAtiva(@PathVariable Long ref,@RequestBody OrdemRoteiroDTO.Pedido pedido) {
+        service.salvarOrdemAtiva(ref,access.uid(),pedido); return ResponseEntity.noContent().build();
+    }
+    @GetMapping("/planejamento/{turma}/{sentido}/ordem") public ResponseEntity<OrdemRoteiroDTO> ordemPrevia(
+            @PathVariable Long turma,@PathVariable String sentido,@RequestParam(required=false) Long rotaPublicaId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.previaOrdem(turma,sentido,rotaPublicaId,access.uid()));
+    }
+    @PutMapping("/planejamento/{turma}/{sentido}/ordem") public ResponseEntity<Void> salvarOrdemPrevia(
+            @PathVariable Long turma,@PathVariable String sentido,@RequestParam(required=false) Long rotaPublicaId,
+            @RequestBody OrdemRoteiroDTO.Pedido pedido) {
+        service.salvarPreviaOrdem(turma,sentido,rotaPublicaId,access.uid(),pedido); return ResponseEntity.noContent().build();
     }
     @GetMapping("/VIAGEM/{ref}/roteiro") public ResponseEntity<List<com.bevans.dto.PontoColetaPrivadaDTO>> roteiro(@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.roteiroViagem(ref,access.uid()));}
     @GetMapping("/{tipo}/{ref}") public ResponseEntity<OperacaoDTO> painel(@PathVariable TipoOperacao tipo,@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.painel(tipo,ref,access.uid()));}

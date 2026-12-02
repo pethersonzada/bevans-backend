@@ -108,6 +108,11 @@ public class ColetaPrivadaService {
             if(!s.equals(ativa.getSentido()))throw conflito("A viagem ativa utiliza outro sentido.");
             return operacoes.getObject().roteiroViagem(ativa.getId(),uid);
         }
+        if (!usaParadas(id, s) && operacoes.getIfAvailable() != null &&
+                operacoes.getObject().ordemConfigurada(id, s, null)) {
+            var configurada = operacoes.getObject().aplicarOrdemConfigurada(id, s, null, LocalDate.now(clock), roteiroPartida(id, s, false));
+            if (configurada != null) return configurada;
+        }
         return montarRoteiro(id, s, true, true);
     }
     List<PontoColetaPrivadaDTO> roteiroPartida(Long id, String sentido, boolean ordenar) {

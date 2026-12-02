@@ -154,6 +154,7 @@ public class EmbarqueService {
     @org.springframework.beans.factory.annotation.Autowired private RoteiroPublicoOperacional roteiroPublico;
     @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private OperacaoService operacao;
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<PontoPublicoDTO> planejamento(Long rotaId, Long motorista, LocalDate data, String sentido, boolean otimizar) {
         var rota = rotas.findById(rotaId).filter(r -> r.getTurma() != null && !r.getTurma().isExcluido())
@@ -162,7 +163,9 @@ public class EmbarqueService {
         antesDaPartida(rota, data, sentido);
         var pontos = roteiroPublico.pontos(rota, data, sentido, false);
         if (otimizar && rota.getModo() == ModoRota.FLEXIVEL) {
-            pontos = planejamento.planejar(pontos, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, true).aplicar(pontos);
+            var configurada = operacao == null ? null : operacao.aplicarOrdemConfigurada(rota.getTurma().getId(), sentido, rotaId, data, pontos);
+            pontos = configurada != null ? configurada :
+                    planejamento.planejar(pontos, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, true).aplicar(pontos);
         }
         return pontos.stream().map(p -> new PontoPublicoDTO(p.paradaId(), p.nome(), p.latitude(), p.longitude())).toList();
     }

@@ -162,7 +162,7 @@ O projeto configura `springdoc.api-docs.enabled` e `springdoc.swagger-ui.enabled
 
 ## Migrações e implantação
 
-Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 024 nesta revisão. Os mais recentes abrangem roteiro operacional (021), modalidade da viagem (022), vínculo de passageiro em excursões (023) e conclusão flexível da ida (024). A migração 025 da VM requer sincronização com este repositório.
+Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 024 e a 026. O número 025 segue reservado para a limpeza de notificações aplicada na VM. A 026 cria o contador de elementos da Matrix. Consulte a [auditoria do backend](docs/auditoria-backend.md) para configurar geocodificação e roteamento viário.
 
 Antes de publicar uma versão, confira o inventário real, faça backup, ensaie as migrações pendentes em PostgreSQL isolado e execute os testes. Nunca reaplique indiscriminadamente os scripts existentes.
 

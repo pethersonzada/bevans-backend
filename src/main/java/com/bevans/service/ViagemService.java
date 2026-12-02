@@ -60,6 +60,7 @@ public class ViagemService {
 
     private PlanejamentoLogistico.Plano prepararPlano(Long turma, String sentido, String modalidade, Long publicacao) {
         if (planejamento == null || !planejamento.usaMatriz()) return null;
+        if (operacoes.getObject().ordemConfigurada(turma, sentido, publicacao)) return null;
         // A consulta fecha a transação de leitura antes de chamar o provedor.
         var entrada = operacoes.getObject().entradaPlano(turma, sentido, modalidade, publicacao);
         return entrada == null ? null : planejamento.planejar(entrada.pontos(), entrada.modalidade(), true);

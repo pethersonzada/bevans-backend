@@ -105,10 +105,16 @@ public class ExcursaoService {
     @Transactional(readOnly=true) public PaginaDTO<ExcursaoDTO> minhas(String uid,int pagina,int tamanho){
         Usuario u=motorista(uid);if(pagina<0||pagina>10000||tamanho<1||tamanho>50)throw new IllegalArgumentException("Paginação inválida.");
         var p=excursoes.findByOrganizadorId(u.getId(),PageRequest.of(pagina,tamanho,Sort.by("id").descending()));
-        return new PaginaDTO<>(p.stream().map(this::dto).toList(),p.getTotalElements(),pagina,tamanho,p.getTotalPages());
+        var ids = p.getContent().stream().map(Excursao::getId).toList();
+        var porExcursao = ids.isEmpty() ? java.util.Map.<Long, java.util.List<ParadaExcursao>>of() :
+            paradas.findByExcursaoIdInOrderByOrdemAscIdAsc(ids).stream().collect(java.util.stream.Collectors.groupingBy(x -> x.getExcursao().getId()));
+        return new PaginaDTO<>(p.stream().map(e -> dto(e, porExcursao.getOrDefault(e.getId(), java.util.List.of()))).toList(),p.getTotalElements(),pagina,tamanho,p.getTotalPages());
     }
     private ExcursaoDTO dto(Excursao e){
-        var pontos=paradas.findByExcursaoIdOrderByOrdemAscIdAsc(e.getId()).stream().filter(ParadaExcursao::isAtiva)
+        return dto(e, paradas.findByExcursaoIdOrderByOrdemAscIdAsc(e.getId()));
+    }
+    private ExcursaoDTO dto(Excursao e, java.util.List<ParadaExcursao> paradasDaExcursao){
+        var pontos=paradasDaExcursao.stream().filter(ParadaExcursao::isAtiva)
                 .map(p->new ParadaExcursaoDTO(p.getId(),p.getOrdem(),p.getNome(),p.getLatitude(),p.getLongitude(),p.getHorario(),p.getInstrucoes())).toList();
         return new ExcursaoDTO(e.getId(),e.getTitulo(),e.getDestinoNome(),e.getDestinoLatitude(),e.getDestinoLongitude(),e.getOrigemNome(),e.getOrigemLatitude(),e.getOrigemLongitude(),e.getPartidaEm(),e.getRetornoEm(),e.getCapacidade(),e.getEstado(),e.getVersao(),e.getCriadaEm(),e.getModoColeta(),pontos);
     }

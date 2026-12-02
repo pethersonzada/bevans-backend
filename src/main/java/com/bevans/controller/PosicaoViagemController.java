@@ -13,7 +13,7 @@ public class PosicaoViagemController {
     private final AccessPolicy access;
     public PosicaoViagemController(PosicaoViagemService service,AccessPolicy access){this.service=service;this.access=access;}
     @PutMapping("/{id}/localizacao")
-    public ResponseEntity<PosicaoDTO> enviar(@PathVariable Long id,@RequestBody PosicaoRequest d){
+    public ResponseEntity<PosicaoDTO> enviar(@PathVariable Long id,@jakarta.validation.Valid @RequestBody PosicaoRequest d){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.enviar(id,access.uid(),d));
     }
     @GetMapping("/{id}/localizacao")

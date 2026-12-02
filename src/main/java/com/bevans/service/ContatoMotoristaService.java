@@ -39,20 +39,20 @@ public class ContatoMotoristaService {
         c.telefoneComercial=telefone;c.habilitado=d.habilitado();c.atualizadoEm=clock.instant();if(c.habilitado)c.consentimentoEm=clock.instant();
         contatos.saveAndFlush(c);return configuracao(c);
     }
-    @Transactional public ContatoMotoristaDTO turma(Long id,String uid){
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ) public ContatoMotoristaDTO turma(Long id,String uid){
         var u=usuario(uid);var t=turmas.findById(id).orElseThrow(this::ausente);
         if(!"PASSAGEIRO".equals(u.getTipo())||!matriculas.existsByTurmaIdAndAlunoIdAndStatus(id,u.getId(),"APROVADO"))throw ausente();
         return disponibilizar(t.getMotorista().getId());
     }
-    @Transactional public ContatoMotoristaDTO rota(Long id,String uid){var r=rotas.findById(id).orElseThrow(this::ausente);return turma(r.getTurma().getId(),uid);}
-    @Transactional public ContatoMotoristaDTO inscricao(String token){
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ) public ContatoMotoristaDTO rota(Long id,String uid){var r=rotas.findById(id).orElseThrow(this::ausente);return turma(r.getTurma().getId(),uid);}
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ) public ContatoMotoristaDTO inscricao(String token){
         String hash;try{hash=TokensExcursao.hash(token);}catch(IllegalArgumentException ex){throw ausente();}
         var c=credenciais.findByTokenHash(hash).filter(v->v.getExpiraEm().isAfter(clock.instant())).orElseThrow(this::ausente);
         var i=inscricoes.findByCredencialId(c.getId()).filter(v->v.getEstado()==StatusInscricaoExcursao.CONFIRMADA&&v.getExcursao().getEstado()==EstadoExcursao.PUBLICADA).orElseThrow(this::ausente);
         return disponibilizar(i.getExcursao().getOrganizador().getId());
     }
     private ContatoMotoristaDTO disponibilizar(Long motorista){
-        var u=usuarios.lockById(motorista).orElseThrow(this::ausente);em.refresh(u,LockModeType.PESSIMISTIC_WRITE);motorista(u);
+        var u=usuarios.findById(motorista).orElseThrow(this::ausente);motorista(u);
         var c=contatos.findById(motorista).filter(v->v.habilitado&&v.consentimentoEm!=null&&v.telefoneComercial!=null).orElseThrow(this::ausente);
         return new ContatoMotoristaDTO(u.getId(),u.getNome(),c.telefoneComercial,"https://wa.me/"+c.telefoneComercial);
     }

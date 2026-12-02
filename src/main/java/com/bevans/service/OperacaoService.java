@@ -139,11 +139,16 @@ public class OperacaoService {
         var preferida = escolha(chave + ":PREFERIDA");
         // A sugestão local tem custo limitado e nunca repete uma chamada comercial do editor.
         var sugerida = planejamento.planejar(pontos, entrada.modalidade(), false).aplicar(pontos);
-        var efetiva = manual != null ? SequenciaOperacional.aplicar(pontos, manual, EXTREMOS) :
-                preferida != null && !ordens.existsById(chave + ":AUTOMATICA") ? SequenciaOperacional.preferida(pontos, preferida) : sugerida;
-        return new OrdemRoteiroDTO(tokenPrevia(chave, pontos, manual, preferida), manual != null ? "MANUAL" :
-                efetiva != sugerida ? "PREFERIDA" : "SUGERIDA_LOCAL", false, preferida != null, itens(efetiva, EXTREMOS, List.of()),
-                SequenciaOperacional.chaves(sugerida));
+        var chaves = SequenciaOperacional.chaves(pontos);
+        boolean manualAtual = manual != null && manual.size() == chaves.size() &&
+                new HashSet<>(manual).equals(new HashSet<>(chaves));
+        boolean usarPreferida = preferida != null && !ordens.existsById(chave + ":AUTOMATICA");
+        var efetiva = manualAtual ? SequenciaOperacional.aplicar(pontos, manual, EXTREMOS) :
+                usarPreferida ? SequenciaOperacional.preferida(pontos, preferida) : sugerida;
+        String origem = manualAtual ? "MANUAL" : manual != null ? "RASCUNHO_DESATUALIZADO" :
+                usarPreferida ? "PREFERIDA" : "SUGERIDA_LOCAL";
+        return new OrdemRoteiroDTO(tokenPrevia(chave, pontos, manual, preferida), origem, false,
+                preferida != null, itens(efetiva, EXTREMOS, List.of()), SequenciaOperacional.chaves(sugerida));
     }
     @Transactional
     public void salvarPreviaOrdem(Long turmaId, String sentido, Long publica, String uid, OrdemRoteiroDTO.Pedido pedido) {

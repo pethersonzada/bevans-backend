@@ -27,6 +27,9 @@ public class RoteiroExcursaoService {
         }catch(Exception ex){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Roteiro salvo da execução indisponível.");}
     }
     private PontoRoteiroExcursaoDTO extremo(String tipo,String nome,double lat,double lon){return new PontoRoteiroExcursaoDTO(tipo,null,nome,lat,lon,List.of());}
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PlanejamentoLogistico planejamentoLogistico;
+
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public List<PontoRoteiroExcursaoDTO> planejamento(Long id,String uid,String sentido,boolean otimizar){
         // Autorização antes da leitura de um snapshot que contém pontos privados.
@@ -72,8 +75,19 @@ public class RoteiroExcursaoService {
         else pontos.add(extremo("DESTINO",e.destinoNome(),e.destinoLatitude(),e.destinoLongitude()));
         if(!otimizar)return List.copyOf(pontos);
         if(!volta&&e.origemLatitude()==null)throw new IllegalArgumentException("Configure origem operacional antes de otimizar.");
-        // Adaptador interno do algoritmo existente; não cria/consulta ParadaPublica.
-        var entrada=new ArrayList<PontoPublicoDTO>();for(int i=0;i<pontos.size();i++){var p=pontos.get(i);entrada.add(new PontoPublicoDTO((long)i,p.nome(),p.latitude(),p.longitude()));}
-        return OtimizadorParadas.ordenar(entrada).stream().map(p->pontos.get(Math.toIntExact(p.paradaId()))).toList();
+        return ordenar(pontos, previa);
+
     }
+
+    List<PontoRoteiroExcursaoDTO> ordenar(List<PontoRoteiroExcursaoDTO> pontos, boolean viario) {
+        if (pontos.size() < 4) return List.copyOf(pontos);
+        var latitudes = pontos.stream().mapToDouble(PontoRoteiroExcursaoDTO::latitude).toArray();
+        var longitudes = pontos.stream().mapToDouble(PontoRoteiroExcursaoDTO::longitude).toArray();
+        int fim = pontos.size() - 1;
+        int[] ordem = planejamentoLogistico == null
+                ? OtimizadorParadas.resolver(OtimizadorParadas.geodesica(latitudes, longitudes), 0, fim, 2000)
+                : planejamentoLogistico.ordenar(latitudes, longitudes, 0, fim, OrcamentoMatrizViaria.Modalidade.EXCURSAO, viario);
+        return Arrays.stream(ordem).mapToObj(pontos::get).toList();
+    }
+
 }

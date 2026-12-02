@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
-@Import({PosicaoViagemService.class,ViagemService.class,PosicaoViagemIntegrationTest.Tempo.class})
+@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,PosicaoViagemService.class,ViagemService.class,PosicaoViagemIntegrationTest.Tempo.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class PosicaoViagemIntegrationTest {
     static class Relogio extends Clock {

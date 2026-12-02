@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
-@Import({ColetaPrivadaService.class,PosicaoViagemService.class,RotaService.class,ViagemService.class,ColetaPrivadaIntegrationTest.Tempo.class})
+@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,ColetaPrivadaService.class,PosicaoViagemService.class,RotaService.class,ViagemService.class,ColetaPrivadaIntegrationTest.Tempo.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class ColetaPrivadaIntegrationTest {
     static class Relogio extends Clock {volatile Instant agora=Instant.now().plusSeconds(1);public Instant instant(){return agora;}public ZoneId getZone(){return ZoneId.of("America/Sao_Paulo");}public Clock withZone(ZoneId z){return this;}}

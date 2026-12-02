@@ -128,14 +128,14 @@ listarPassageiros() {
     @PostMapping("/cadastrar")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> cadastrar(
-            @RequestBody Map<String, Object> payload,
+            @jakarta.validation.Valid @RequestBody com.bevans.dto.ContratosEntrada.CadastroUsuario payload,
             HttpServletRequest request
     ) {
         String uid = access.uid();
         String firebaseEmail = (String) request.getAttribute("firebaseEmail");
-        String uidInformado = valor(payload, "firebaseUid");
-        String emailInformado = valor(payload, "email");
-        String tipo = valor(payload, "tipo").toUpperCase(java.util.Locale.ROOT);
+        String uidInformado = java.util.Objects.toString(payload.firebaseUid(), "").trim();
+        String emailInformado = java.util.Objects.toString(payload.email(), "").trim();
+        String tipo = java.util.Objects.toString(payload.tipo(), "").trim().toUpperCase(java.util.Locale.ROOT);
 
         if (uid == null || firebaseEmail == null
                 || !Objects.equals(uid, uidInformado)
@@ -151,7 +151,7 @@ listarPassageiros() {
         // Um código presente no aplicativo não é uma credencial segura.
         if ("MOTORISTA".equals(tipo)) {
             String codigoServidor = codigoMotoristaServidor;
-            String codigoRecebido = valor(payload, "codigoAcesso");
+            String codigoRecebido = java.util.Objects.toString(payload.codigoAcesso(), "").trim();
             if (codigoServidor == null || codigoServidor.isBlank()
                     || !codigoServidor.equals(codigoRecebido)) {
                 throw new AccessDeniedException("Cadastro de motorista não autorizado.");
@@ -163,10 +163,10 @@ listarPassageiros() {
         }
 
         Usuario novoUsuario = new Usuario();
-        novoUsuario.setNome(valor(payload, "nome"));
+        novoUsuario.setNome(java.util.Objects.toString(payload.nome(), "").trim());
         novoUsuario.setEmail(firebaseEmail);
         novoUsuario.setFirebaseUid(uid);
-        novoUsuario.setTelefone(valor(payload, "telefone"));
+        novoUsuario.setTelefone(java.util.Objects.toString(payload.telefone(), "").trim());
         novoUsuario.setTipo(tipo);
         novoUsuario.setEnderecoCompleto("Endereço Pendente");
         novoUsuario.setLatitude(0.0);
@@ -205,8 +205,8 @@ listarPassageiros() {
     @PutMapping("/{id}/email")
     @PreAuthorize("@access.own(#p0)")
     public ResponseEntity<?> atualizarEmail(@PathVariable Long id,
-            @RequestBody Map<String, String> body, HttpServletRequest request) {
-        String solicitado = body == null ? null : body.get("email");
+            @jakarta.validation.Valid @RequestBody com.bevans.dto.ContratosEntrada.AtualizarEmail body, HttpServletRequest request) {
+        String solicitado = body.email();
         if (solicitado == null || solicitado.isBlank()) {
             throw new IllegalArgumentException("Informe o novo e-mail.");
         }

@@ -56,7 +56,7 @@ public class SecurityConfig {
                     );
                     config.setAllowedHeaders(
                             List.of("Authorization", "Content-Type",
-                                    "Accept", "Bypass-Tunnel-Reminder", "X-Convite", "X-Inscricao")
+                                    "Accept", "Bypass-Tunnel-Reminder", "X-Convite", "X-Inscricao", "Idempotency-Key")
                     );
                     config.setExposedHeaders(List.of("Retry-After", "X-Geocoding-Attribution"));
                     return config;
@@ -81,7 +81,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
             org.springframework.core.env.Environment ambiente,
             @org.springframework.beans.factory.annotation.Value("${springdoc.api-docs.enabled:false}")boolean documentacao,
-            @org.springframework.beans.factory.annotation.Value("${app.proxy.trusted-ips:}") String trustedProxyIps) throws Exception {
+            @org.springframework.beans.factory.annotation.Value("${app.proxy.trusted-ips:}") String trustedProxyIps,
+            org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
         http.csrf(csrf -> csrf.disable())
@@ -124,7 +125,7 @@ public class SecurityConfig {
             .addFilterBefore(new LimiteConvitesFilter(java.time.Clock.systemUTC(),
                 java.util.Arrays.stream(trustedProxyIps.split(","))
                     .map(String::trim).filter(s -> !s.isBlank())
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet())),
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()), escopos.getIfAvailable()),
                 FirebaseAuthenticationFilter.class);
         return http.build();
     }

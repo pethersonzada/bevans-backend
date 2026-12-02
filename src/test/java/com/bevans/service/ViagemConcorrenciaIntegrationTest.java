@@ -28,9 +28,52 @@ import static org.junit.jupiter.api.Assertions.*;
 class ViagemConcorrenciaIntegrationTest {
 
     @Autowired ViagemService viagemService;
+    @Autowired TurmaService turmaService;
+    @Autowired com.bevans.repository.AlunoTurmaRepository vinculos;
     @Autowired ViagemRepository viagens;
     @Autowired TurmaRepository turmas;
     @Autowired UsuarioRepository usuarios;
+
+    private Turma turmaDeTeste() {
+        String sufixo = java.util.UUID.randomUUID().toString();
+        Usuario motorista = new Usuario();
+        motorista.setNome("Motorista"); motorista.setEmail(sufixo+"@test.invalid");
+        motorista.setTelefone(sufixo); motorista.setTipo("MOTORISTA");
+        motorista = usuarios.saveAndFlush(motorista);
+        Turma turma = new Turma(); turma.setMotorista(motorista); turma.setNome("Concorrência");
+        turma.setOrigemLatitude(-8.0); turma.setOrigemLongitude(-35.0);
+        turma.setDestinoLatitude(-8.3); turma.setDestinoLongitude(-35.3);
+        return turmas.saveAndFlush(turma);
+    }
+
+    @Test void inicioEExclusaoNaoPodemAmbosConcluir() throws Exception {
+        Long id = turmaDeTeste().getId();
+        var inicio = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(() -> { inicio.await(); try { viagemService.iniciarRota(id,"IDA"); return true; }
+                catch (com.bevans.exception.RecursoNaoEncontradoException ex) { return false; } });
+            var b = pool.submit(() -> { inicio.await(); try { turmaService.deletarTurma(id); return true; }
+                catch (com.bevans.exception.TurmaComRotaAtivaException ex) { return false; } });
+            inicio.countDown();
+            boolean iniciou = a.get(30,TimeUnit.SECONDS), excluiu = b.get(30,TimeUnit.SECONDS);
+            assertNotEquals(iniciou, excluiu);
+            assertEquals(iniciou, viagens.existsByTurmaIdAndStatus(id,"EM_ANDAMENTO"));
+        } finally { inicio.countDown(); pool.shutdownNow(); }
+    }
+
+    @Test void removerPassageiroBloqueadoQuandoHaViagemAtiva() {
+        var turma = turmaDeTeste();
+        viagemService.iniciarRota(turma.getId(), "IDA");
+        var aluno = new Usuario(); var chave = java.util.UUID.randomUUID().toString();
+        aluno.setNome("Passageiro"); aluno.setTipo("PASSAGEIRO"); aluno.setEmail(chave+"@test.invalid"); aluno.setTelefone(chave);
+        aluno = usuarios.saveAndFlush(aluno);
+        var v = new com.bevans.model.AlunoTurma(); v.setTurma(turma); v.setAluno(aluno); v.setStatus("APROVADO");
+        vinculos.saveAndFlush(v);
+        Long idAluno = aluno.getId();
+        assertThrows(com.bevans.exception.TurmaComRotaAtivaException.class, () -> turmaService.removerAluno(turma.getId(),idAluno));
+        assertTrue(vinculos.findByTurmaIdAndAlunoId(turma.getId(),idAluno).isPresent());
+    }
 
     @Test
     void duasRequisicoesSimultaneasCriamSomenteUmaViagem() throws Exception {

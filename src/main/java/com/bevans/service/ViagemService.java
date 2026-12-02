@@ -83,8 +83,9 @@ public class ViagemService {
         Turma turma = turmaRepository.lockById(turmaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Turma não encontrada no sistema."));
 
+        if (turma.isExcluido()) throw new RecursoNaoEncontradoException("Turma não encontrada no sistema.");
         Optional<Viagem> viagemAtiva = viagemRepository.findFirstByTurmaIdAndStatus(turmaId, "EM_ANDAMENTO");
-        
+
         if (viagemAtiva.isPresent()) {
             throw new ConflitoException("Já existe uma rota em andamento exclusivamente para esta turma.");
         }

@@ -13,13 +13,40 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
-@DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
+@DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never","APP_INSCRICAO_IDEMPOTENCY_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
 @Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,ExcursaoService.class,ConviteExcursaoService.class,InscricaoExcursaoService.class,RoteiroExcursaoService.class,ExecucaoExcursaoService.class,ConviteExcursaoIntegrationTest.Tempo.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class InscricaoExcursaoIntegrationTest {
     @Autowired ExcursaoService excursoes;@Autowired ConviteExcursaoService convites;@Autowired InscricaoExcursaoService service;
     @Autowired UsuarioRepository usuarios;@Autowired InscricaoExcursaoRepository inscricoes;@Autowired Clock clock;
     @Autowired RoteiroExcursaoService roteiros;
+    @Autowired CredencialInscricaoExcursaoRepository credenciais;
+    @Autowired ExcursaoRepository repositorioExcursoes;
+
+    @Test void mesmaChaveIdempotenteRetornaMesmaCredencialSemCompartilharEntreVisitantes() {
+        var c=cenario(2,ModoColetaExcursao.PORTA_A_PORTA);
+        String chave=TokensExcursao.gerar();
+        var a=service.emitirCredencial(c.convite().token(),chave);
+        var b=service.emitirCredencial(c.convite().token(),chave);
+        var outro=service.emitirCredencial(c.convite().token(),TokensExcursao.gerar());
+        assertEquals(a.token(),b.token());assertNotEquals(a.token(),outro.token());
+        assertEquals(2,credenciais.countByExcursaoId(c.id()));
+    }
+
+    @Test void credenciaisExpiradasSemInscricaoNaoConsomemLimite() {
+        var c = cenario(2,ModoColetaExcursao.PORTA_A_PORTA);
+        var excursao = repositorioExcursoes.findById(c.id()).orElseThrow();
+        var antigas = new ArrayList<CredencialInscricaoExcursao>();
+        for (int i=0;i<2000;i++) {
+            var credencial = new CredencialInscricaoExcursao();
+            credencial.criar(excursao, TokensExcursao.hash(TokensExcursao.gerar()), clock.instant().minusSeconds(1));
+            antigas.add(credencial);
+        }
+        credenciais.saveAllAndFlush(antigas);
+        assertEquals(2000,credenciais.countByExcursaoId(c.id()));
+        assertNotNull(service.emitirCredencial(c.convite().token()).token());
+        assertEquals(1,credenciais.countByExcursaoId(c.id()));
+    }
     @Autowired ExecucaoExcursaoService execucoes;
     private record Cenario(Long id,String uid,ConviteEmitidoDTO convite){}
     @BeforeEach void tempo(){((ConviteExcursaoIntegrationTest.Relogio)clock).agora=Instant.parse("2030-01-01T12:00:00Z");}

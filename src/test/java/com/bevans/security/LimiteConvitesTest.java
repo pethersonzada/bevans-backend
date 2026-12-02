@@ -141,6 +141,25 @@ class LimiteConvitesTest {
                 Clock.systemUTC(), java.util.Set.of("127.0.0.01")));
     }
 
+    @Test void orcamentosValidosSaoSeparadosPorExcursaoEClasse() throws Exception {
+        var filtro=new LimiteConvitesFilter(Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"),ZoneOffset.UTC),java.util.Set.of(),r->{
+            long id=Long.parseLong(r.getHeader("X-Teste-Escopo"));
+            return new LimiteConvitesFilter.Escopo(id,r.getRemoteAddr());
+        });
+        for(int i=0;i<600;i++){
+            var r=new MockHttpServletRequest("GET","/publico/excursoes/operacao/1/localizacao");
+            r.setRemoteAddr("ip-"+i);r.addHeader("X-Teste-Escopo","1");
+            var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(a,b)->{});assertEquals(200,resposta.getStatus());
+        }
+        for(long id:new long[]{1,2}){
+            var r=new MockHttpServletRequest("GET","/publico/excursoes/operacao/1/localizacao");
+            r.setRemoteAddr("outra-origem");r.addHeader("X-Teste-Escopo",Long.toString(id));
+            var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(a,b)->{});assertEquals(id==1?429:200,resposta.getStatus());
+        }
+        var r=new MockHttpServletRequest("POST","/publico/excursoes/inscricoes");r.addHeader("X-Teste-Escopo","1");
+        var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(a,b)->{});assertEquals(200,resposta.getStatus());
+    }
+
     @Test void limiteGlobalNaoPodeSerContornadoTrocandoIp() throws Exception {
         var filtro=new LimiteConvitesFilter(Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"),ZoneOffset.UTC));var chamadas=new AtomicInteger();
         for(int i=0;i<601;i++){

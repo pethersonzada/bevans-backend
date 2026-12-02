@@ -149,11 +149,11 @@ public class RotaController {
     @Transactional
     @PreAuthorize("@access.own(#p0)")
     public ResponseEntity<String> confirmarPresenca(
-            @RequestParam Long usuarioId,
-            @RequestParam Long turmaId,
-            @RequestParam String status,
-            @RequestParam(required = false) Long enderecoIda,
-            @RequestParam(required = false) Long enderecoVolta
+            @RequestParam @jakarta.validation.constraints.Positive Long usuarioId,
+            @RequestParam @jakarta.validation.constraints.Positive Long turmaId,
+            @RequestParam @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=12) String status,
+            @RequestParam(required = false) @jakarta.validation.constraints.Positive Long enderecoIda,
+            @RequestParam(required = false) @jakarta.validation.constraints.Positive Long enderecoVolta
     ) {
         if (status == null || status.isBlank()) {
             throw new IllegalArgumentException("Informe o status.");
@@ -344,25 +344,13 @@ public class RotaController {
     @Operation(summary = "Iniciar Rota")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=@io.swagger.v3.oas.annotations.media.Content(schema=@io.swagger.v3.oas.annotations.media.Schema(implementation=com.bevans.dto.ContratosEntrada.InicioViagem.class)))
     @PostMapping("/iniciar")
-    @PreAuthorize("@access.canStartRota(#p0)")
+    @PreAuthorize("@access.driverOfTurma(#p0.turmaId())")
     public ResponseEntity<Object> iniciarRota(
-            @RequestBody Map<String, Object> payload
+            @jakarta.validation.Valid @RequestBody com.bevans.dto.ContratosEntrada.InicioViagem payload
     ) {
-        Object turmaIdObj = payload.get("turmaId");
-        Object sentidoObj = payload.get("sentido");
-
-        if (turmaIdObj == null || sentidoObj == null) {
-            throw new IllegalArgumentException(
-                    "turmaId e sentido são obrigatórios."
-            );
-        }
-
-        Long turmaId =
-                Long.valueOf(turmaIdObj.toString());
-
-        String sentido = sentidoObj.toString();
-
-        if(!"PRIVADA".equals(payload.get("modalidade")))
+        Long turmaId = payload.turmaId();
+        String sentido = payload.sentido();
+        if(!"PRIVADA".equals(payload.modalidade()))
             throw new IllegalArgumentException("Esta operação é privada. Informe modalidade PRIVADA; para rotas públicas use /rotas-publicas/{id}/iniciar.");
         viagemService.iniciarRota(turmaId, sentido,"PRIVADA",null);
 

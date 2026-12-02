@@ -1,6 +1,7 @@
 package com.bevans.controller;
 
-import java.util.Map;
+import jakarta.validation.Valid;
+import com.bevans.dto.ContratosEntrada;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -21,9 +22,9 @@ public class AuthController {
     @Operation(summary = "Login vinculado à identidade Firebase verificada")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=@io.swagger.v3.oas.annotations.media.Content(schema=@io.swagger.v3.oas.annotations.media.Schema(implementation=com.bevans.dto.ContratosEntrada.Login.class)))
     @PostMapping("/login")
-    public ResponseEntity<Object> login(@RequestBody Map<String, String> payload,
+    public ResponseEntity<Object> login(@Valid @RequestBody ContratosEntrada.Login payload,
                                         HttpServletRequest request) {
-        return ResponseEntity.ok(perfis.login(access.uid(),payload==null?null:payload.get("email"),
+        return ResponseEntity.ok(perfis.login(access.uid(),payload.email(),
             (String)request.getAttribute("firebaseEmail"),Boolean.TRUE.equals(request.getAttribute("firebaseEmailVerified"))));
     }
 }

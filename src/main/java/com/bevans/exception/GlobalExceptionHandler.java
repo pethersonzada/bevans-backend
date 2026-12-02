@@ -74,7 +74,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
             MethodArgumentTypeMismatchException.class,
             HttpMessageNotReadableException.class,
-            MissingServletRequestParameterException.class
+            MissingServletRequestParameterException.class,
+            org.springframework.web.method.annotation.HandlerMethodValidationException.class
     })
     public ResponseEntity<Object> requisicaoInvalida(
             Exception ex,
@@ -106,7 +107,7 @@ public class GlobalExceptionHandler {
     ) {
         return resposta(
                 HttpStatus.BAD_REQUEST,
-                ex.getMessage(),
+                "Dados da requisição inválidos. Revise os campos informados.",
                 request
         );
     }
@@ -149,13 +150,34 @@ public class GlobalExceptionHandler {
         return resposta(HttpStatus.GONE, ex.getMessage(), request);
     }
 
+    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    public ResponseEntity<Object> camposInvalidos(org.springframework.web.bind.MethodArgumentNotValidException ex, WebRequest request) {
+        var resultado = resposta(HttpStatus.BAD_REQUEST, "Revise os campos informados.", request);
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (resultado.getBody() instanceof Map<?, ?> campos) campos.forEach((k,v) -> body.put(String.valueOf(k), v));
+        var erros = new LinkedHashMap<String, String>();
+        ex.getBindingResult().getFieldErrors().forEach(erro -> erros.putIfAbsent(erro.getField(), "Valor inválido."));
+        body.put("campos", erros);
+        return ResponseEntity.badRequest().body(body);
+    }
+
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    public ResponseEntity<Object> restricaoInvalida(jakarta.validation.ConstraintViolationException ex, WebRequest request) {
+        return resposta(HttpStatus.BAD_REQUEST, "Parâmetros inválidos. Revise os campos informados.", request);
+    }
+
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<Object> integridade(org.springframework.dao.DataIntegrityViolationException ex, WebRequest request) {
+        return resposta(HttpStatus.CONFLICT, "A alteração conflita com dados existentes ou vínculos do recurso.", request);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> erroInterno(
             Exception ex,
             WebRequest request
     ) {
         String correlacao = java.util.UUID.randomUUID().toString();
-        log.error("Erro interno; correlacao={}; tipo={}", correlacao, ex.getClass().getSimpleName());
+        log.error("Erro interno; correlacao={}; tipo={}", correlacao, ex.getClass().getSimpleName(), ex);
         ResponseEntity<Object> resposta = resposta(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "Erro interno do servidor.",

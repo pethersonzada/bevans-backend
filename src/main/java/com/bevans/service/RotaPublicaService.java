@@ -146,7 +146,24 @@ public class RotaPublicaService {
     @Transactional(readOnly=true)
     public RotaPublicaDTO consultar(Long id) {return dto(rotas.findById(id).orElseThrow(this::naoEncontrada));}
     @Transactional(readOnly=true)
-    public List<RotaPublicaDTO> minhas(Long motoristaId) {return rotas.findByTurmaMotoristaId(motoristaId).stream().map(this::dto).toList();}
+    public List<RotaPublicaDTO> minhas(Long motoristaId) {
+        var lista = rotas.findByTurmaMotoristaId(motoristaId);
+        if (lista.isEmpty()) return List.of();
+        var ids = lista.stream().map(RotaPublica::getId).toList();
+        var turmasIds = lista.stream().map(r -> r.getTurma().getId()).toList();
+        var ocupacao = vinculos.ocupacaoDasTurmas(turmasIds).stream().collect(java.util.stream.Collectors.toMap(
+                com.bevans.repository.AlunoTurmaRepository.OcupacaoTurma::getTurmaId,
+                com.bevans.repository.AlunoTurmaRepository.OcupacaoTurma::getOcupados));
+        var porRota = paradas.findByRotaIdInOrderByOrdemAscIdAsc(ids).stream().collect(
+                java.util.stream.Collectors.groupingBy(x -> x.getRota().getId()));
+        return lista.stream().map(r -> {
+            Integer capacidade = r.getTurma().getCapacidade();
+            long ocupados = ocupacao.getOrDefault(r.getTurma().getId(), 0L);
+            var vagas = new com.bevans.dto.VagasTurmaDTO(capacidade, ocupados,
+                capacidade == null ? null : Math.max(0L, capacidade.longValue()-ocupados), capacidade != null);
+            return dto(r, porRota.getOrDefault(r.getId(), List.of()), vagas);
+        }).toList();
+    }
     @Transactional
     public List<PontoPublicoDTO> planejamento(Long id,Long motoristaId,String sentido,boolean otimizar) {
         if(!"IDA".equals(sentido) && !"VOLTA".equals(sentido))throw new IllegalArgumentException("Informe IDA ou VOLTA.");
@@ -176,11 +193,14 @@ public class RotaPublicaService {
         return new SolicitacaoVagaDTO(v.getId(),t.getId(),r.getNome(),v.getStatus());
     }
     private RotaPublicaDTO dto(RotaPublica r) {
-        List<ParadaPublicaDTO> pontos=paradas.findByRotaIdOrderByOrdemAscIdAsc(r.getId()).stream().filter(ParadaPublica::getAtiva)
+        return dto(r, paradas.findByRotaIdOrderByOrdemAscIdAsc(r.getId()), turmaService.consultarVagas(r.getTurma().getId()));
+    }
+    private RotaPublicaDTO dto(RotaPublica r, List<ParadaPublica> paradasDaRota, com.bevans.dto.VagasTurmaDTO vagas) {
+        List<ParadaPublicaDTO> pontos=paradasDaRota.stream().filter(ParadaPublica::getAtiva)
                 .map(p->new ParadaPublicaDTO(p.getId(),p.getNome(),p.getLatitude(),p.getLongitude(),p.getHorario())).toList();
         return new RotaPublicaDTO(r.getId(),r.getTurma().getId(),r.getNome(),r.getCidade(),r.getCategoria(),r.getModo(),r.getOrigemNome(),
                 r.getOrigemLatitude(),r.getOrigemLongitude(),r.getDestinoNome(),r.getDestinoLatitude(),r.getDestinoLongitude(),r.getDescricao(),
                 r.getRegiao(),r.getCampus(),Set.copyOf(r.getDias()),r.getHorarioIda(),r.getHorarioVolta(),r.getPublicada(),r.getAtiva(),
-                turmaService.consultarVagas(r.getTurma().getId()),pontos,false,r.getPermitePontoExcepcional());
+                vagas,pontos,false,r.getPermitePontoExcepcional());
     }
 }

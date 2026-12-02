@@ -129,26 +129,39 @@ public class OperacaoService {
             return new OrdemRoteiroDTO.Item(id, p.nome(), identificacao, estado, !fixas.contains(id));
         }).toList();
     }
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<OperacaoService> transacional;
+    record DadosPreviaOrdem(EntradaPlano entrada, String versao, List<String> manual, List<String> preferida, boolean usarPreferida) {}
+
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
-    public OrdemRoteiroDTO previaOrdem(Long turmaId, String sentido, Long publica, String uid) {
+    public DadosPreviaOrdem lerPreviaOrdem(Long turmaId, String sentido, Long publica, String uid) {
         donoTurma(turmas.findById(turmaId).orElseThrow(this::naoEncontrado), uid);
         var entrada = entradaEditavel(turmaId, sentido, publica);
-        var pontos = entrada.pontos();
         String chave = escopo(turmaId, sentido, publica);
         var manual = escolha(chave + ":" + hojeOrdem());
         var preferida = escolha(chave + ":PREFERIDA");
-        // A sugestão local tem custo limitado e nunca repete uma chamada comercial do editor.
-        var sugerida = planejamento.planejar(pontos, entrada.modalidade(), false).aplicar(pontos);
+        return new DadosPreviaOrdem(entrada, tokenPrevia(chave, entrada.pontos(), manual, preferida),
+                manual, preferida, preferida != null && !ordens.existsById(chave + ":AUTOMATICA"));
+    }
+
+    public OrdemRoteiroDTO previaOrdem(Long turmaId, String sentido, Long publica, String uid) {
+        var dados = transacional.getObject().lerPreviaOrdem(turmaId, sentido, publica, uid);
+        var pontos = dados.entrada().pontos();
+        var manual = dados.manual();
+        var preferida = dados.preferida();
+        // A chamada externa ocorre após a leitura transacional dos pontos.
+        var proposta = planejamento.sugerir(pontos, dados.entrada().modalidade());
+        var sugerida = proposta.aplicar(pontos);
         var chaves = SequenciaOperacional.chaves(pontos);
         boolean manualAtual = manual != null && manual.size() == chaves.size() &&
                 new HashSet<>(manual).equals(new HashSet<>(chaves));
-        boolean usarPreferida = preferida != null && !ordens.existsById(chave + ":AUTOMATICA");
+        boolean usarPreferida = dados.usarPreferida();
         var efetiva = manualAtual ? SequenciaOperacional.aplicar(pontos, manual, EXTREMOS) :
                 usarPreferida ? SequenciaOperacional.preferida(pontos, preferida) : sugerida;
         String origem = manualAtual ? "MANUAL" : manual != null ? "RASCUNHO_DESATUALIZADO" :
-                usarPreferida ? "PREFERIDA" : "SUGERIDA_LOCAL";
-        return new OrdemRoteiroDTO(tokenPrevia(chave, pontos, manual, preferida), origem, false,
-                preferida != null, itens(efetiva, EXTREMOS, List.of()), SequenciaOperacional.chaves(sugerida));
+                usarPreferida ? "PREFERIDA" :
+                proposta.fonte() == PlanejamentoLogistico.Fonte.APROXIMADA ? "SUGERIDA_LOCAL" : "SUGERIDA_OFICIAL";
+        return new OrdemRoteiroDTO(dados.versao(), origem, false,
+                preferida != null, proposta.fonte().name(), itens(efetiva, EXTREMOS, List.of()), SequenciaOperacional.chaves(sugerida));
     }
     @Transactional
     public void salvarPreviaOrdem(Long turmaId, String sentido, Long publica, String uid, OrdemRoteiroDTO.Pedido pedido) {
@@ -228,7 +241,7 @@ public class OperacaoService {
         var livres = original.stream().filter(p -> !fixas.contains(p)).iterator();
         var sugerida = SequenciaOperacional.chaves(pontos).stream().map(p -> fixas.contains(p) ? p : livres.next()).toList();
         return new OrdemRoteiroDTO(tokenAtiva(o, rs), o.getOrdemRevisao() == 0 ? "VIGENTE" : "MANUAL",
-                emMovimento(o, uid), false, itens(pontos, fixas, rs), sugerida);
+                emMovimento(o, uid), false, "ORIGINAL", itens(pontos, fixas, rs), sugerida);
     }
     @Transactional
     public void salvarOrdemAtiva(Long ref, String uid, OrdemRoteiroDTO.Pedido pedido) {

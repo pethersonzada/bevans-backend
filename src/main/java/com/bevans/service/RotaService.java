@@ -315,10 +315,14 @@ public class RotaService {
         if (!ordenar) return List.copyOf(passageirosDTO);
         int inicio = isVolta ? n - 1 : 0;
         int fim = isVolta ? 0 : n - 1;
+        var identidades = new ArrayList<String>(n);
+        identidades.add("");
+        for (var p : passageirosDTO) identidades.add("INDIVIDUAL:null:" + List.of(p.getId()));
+        identidades.add("");
         int[] ordem = planejamento == null
                 ? OtimizadorParadas.resolver(OtimizadorParadas.geodesica(lats, lons), inicio, fim, 2000)
                 : planejamento.ordenar(lats, lons, inicio, fim,
-                        OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA, custoViario);
+                        OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA, custoViario, identidades);
         return java.util.Arrays.stream(ordem).filter(i -> i != inicio && i != fim)
                 .mapToObj(i -> passageirosDTO.get(i - 1)).toList();
     }

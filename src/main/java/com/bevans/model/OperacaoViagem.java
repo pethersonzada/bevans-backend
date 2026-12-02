@@ -11,6 +11,11 @@ public class OperacaoViagem {
     @Column(nullable=false,length=5) public String sentido;
     @Version public long versao;
     @Column(columnDefinition="text",updatable=false) private String roteiroJson;
+    @Column(columnDefinition="text") private String ordemRoteiroJson;
+    @Column(nullable=false) private long ordemRevisao;
+    public long getOrdemRevisao(){return ordemRevisao;}
+    public String getRoteiroEfetivo(){return ordemRoteiroJson == null ? roteiroJson : ordemRoteiroJson;}
+    public void revisarOrdem(String json){ordemRoteiroJson=json;ordemRevisao++;}
     @Column(length=10) private String conclusaoModo;
     @Column(length=500) private String conclusaoMotivo;
     @Column(length=80) private String conclusaoAutor;

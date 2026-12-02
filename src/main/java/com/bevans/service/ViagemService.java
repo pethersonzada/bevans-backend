@@ -43,13 +43,29 @@ public class ViagemService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.bevans.repository.PresencaRepository presencas;
 
-    @Transactional
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ViagemService> transacional;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<OperacaoService> operacoes;
+    @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
+
     public void iniciarRota(Long turmaId, String sentido) {
         iniciarRota(turmaId,sentido,"PRIVADA",null);
     }
 
-    @Transactional
     public void iniciarRota(Long turmaId, String sentido, String modalidade, Long rotaPublicaId) {
+        validarInicio(sentido, modalidade, rotaPublicaId);
+        var plano = prepararPlano(turmaId, sentido, modalidade, rotaPublicaId);
+        var servico = transacional == null ? this : transacional.getObject();
+        servico.iniciarComPlano(turmaId, sentido, modalidade, rotaPublicaId, plano);
+    }
+
+    private PlanejamentoLogistico.Plano prepararPlano(Long turma, String sentido, String modalidade, Long publicacao) {
+        if (planejamento == null || !planejamento.usaMatriz()) return null;
+        // A consulta fecha a transação de leitura antes de chamar o provedor.
+        var entrada = operacoes.getObject().entradaPlano(turma, sentido, modalidade, publicacao);
+        return entrada == null ? null : planejamento.planejar(entrada.pontos(), entrada.modalidade(), true);
+    }
+
+    private void validarInicio(String sentido, String modalidade, Long rotaPublicaId) {
         if(!"IDA".equals(sentido)&&!"VOLTA".equals(sentido))throw new IllegalArgumentException("Informe IDA ou VOLTA.");
         if("PRIVADA".equals(modalidade)){
             if(rotaPublicaId!=null)throw new IllegalArgumentException("Viagem privada não aceita ID de publicação pública.");
@@ -57,6 +73,12 @@ public class ViagemService {
             if(rotaPublicaId==null||rotasPublicas==null)
                 throw new IllegalArgumentException("Informe a rota pública da viagem.");
         }else throw new IllegalArgumentException("Informe modalidade PRIVADA ou PUBLICA.");
+    }
+
+    @Transactional
+    public void iniciarComPlano(Long turmaId, String sentido, String modalidade, Long rotaPublicaId,
+            PlanejamentoLogistico.Plano plano) {
+        validarInicio(sentido, modalidade, rotaPublicaId);
         Turma turma = turmaRepository.lockById(turmaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Turma não encontrada no sistema."));
 
@@ -137,7 +159,7 @@ public class ViagemService {
         novaViagem.registrarInicio(clock.instant(),clock.getZone());
 
         viagemRepository.saveAndFlush(novaViagem);
-        if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Viagem("INICIADA",novaViagem.getId()));
+        if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Viagem("INICIADA",novaViagem.getId(), plano));
     }
 
     /** Entrada HTTP: a identidade e a validação operacional são conferidas sob o lock da turma. */

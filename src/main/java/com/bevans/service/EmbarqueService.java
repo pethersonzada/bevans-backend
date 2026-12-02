@@ -27,17 +27,16 @@ public class EmbarqueService {
     private final ParadaPublicaRepository paradas;
     private final ViagemRepository viagens;
     private final TurmaService turmaService;
-    private final RotaPublicaService rotaService;
     private final EntityManager em;
     private final Clock clock;
     private final int antecedencia;
 
     public EmbarqueService(EmbarqueRepository pedidos,RotaPublicaRepository rotas,TurmaRepository turmas,
             AlunoTurmaRepository vinculos,UsuarioRepository usuarios,ParadaPublicaRepository paradas,ViagemRepository viagens,
-            TurmaService turmaService,RotaPublicaService rotaService,EntityManager em,Clock clock,
+            TurmaService turmaService,EntityManager em,Clock clock,
             @Value("${app.rotas-publicas.antecedencia-dias:30}") int antecedencia) {
         this.pedidos=pedidos;this.rotas=rotas;this.turmas=turmas;this.vinculos=vinculos;this.usuarios=usuarios;
-        this.paradas=paradas;this.viagens=viagens;this.turmaService=turmaService;this.rotaService=rotaService;
+        this.paradas=paradas;this.viagens=viagens;this.turmaService=turmaService;
         this.em=em;this.clock=clock;this.antecedencia=antecedencia;
     }
     private RuntimeException ausente() {return new ResponseStatusException(HttpStatus.NOT_FOUND,"Embarque ou rota não encontrado.");}
@@ -152,17 +151,20 @@ public class EmbarqueService {
         if(data==null||(!"IDA".equals(sentido)&&!"VOLTA".equals(sentido)))throw new IllegalArgumentException("Informe data e sentido.");
         return pedidos.findByRotaIdAndDataOperacaoAndSentidoOrderByIdAsc(rotaId,data,sentido).stream().map(this::dto).toList();
     }
-    @Transactional
-    public List<PontoPublicoDTO> planejamento(Long rotaId,Long motorista,LocalDate data,String sentido,boolean otimizar) {
-        RotaPublica r=lockRota(rotaId);dono(r,motorista);antesDaPartida(r,data,sentido);
-        List<PontoPublicoDTO> pontos=new ArrayList<>(rotaService.planejamento(rotaId,motorista,sentido,false));
-        PontoPublicoDTO fim=pontos.remove(pontos.size()-1);
-        for(SolicitacaoEmbarque e:pedidos.findByRotaIdAndDataOperacaoAndSentidoOrderByIdAsc(rotaId,data,sentido)) {
-            if(e.getStatus()!=StatusEmbarque.APROVADO||e.getVinculoId()==null||!"APROVADO".equals(vinculos.statusAtual(e.getVinculoId())))continue;
-            if(e.getParada()==null) pontos.add(new PontoPublicoDTO(null,e.getNomePonto(),e.getLatitude(),e.getLongitude()));
+    @org.springframework.beans.factory.annotation.Autowired private RoteiroPublicoOperacional roteiroPublico;
+    @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<PontoPublicoDTO> planejamento(Long rotaId, Long motorista, LocalDate data, String sentido, boolean otimizar) {
+        var rota = rotas.findById(rotaId).filter(r -> r.getTurma() != null && !r.getTurma().isExcluido())
+                .orElseThrow(this::ausente);
+        dono(rota, motorista);
+        antesDaPartida(rota, data, sentido);
+        var pontos = roteiroPublico.pontos(rota, data, sentido, false);
+        if (otimizar && rota.getModo() == ModoRota.FLEXIVEL) {
+            pontos = planejamento.planejar(pontos, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, true).aplicar(pontos);
         }
-        pontos.add(fim);
-        return otimizar&&r.getModo()==ModoRota.FLEXIVEL?OtimizadorParadas.ordenar(pontos):pontos;
+        return pontos.stream().map(p -> new PontoPublicoDTO(p.paradaId(), p.nome(), p.latitude(), p.longitude())).toList();
     }
     private EmbarqueDTO dto(SolicitacaoEmbarque e) {
         return new EmbarqueDTO(e.getId(),e.getRota().getId(),e.getAluno().getId(),e.getDataOperacao(),e.getSentido(),e.getParada()==null?null:e.getParada().getId(),

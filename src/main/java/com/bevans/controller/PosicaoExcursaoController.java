@@ -11,7 +11,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class PosicaoExcursaoController {
     private final PosicaoExcursaoService service;private final PosicaoStreamService streams;private final AccessPolicy access;
     public PosicaoExcursaoController(PosicaoExcursaoService s,PosicaoStreamService p,AccessPolicy a){service=s;streams=p;access=a;}
-    @PutMapping("/execucoes-excursao/{id}/localizacao") public ResponseEntity<PosicaoExcursaoDTO> enviar(@PathVariable Long id,@RequestBody PosicaoRequest d){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.enviar(id,access.uid(),d));}
+    @PutMapping("/execucoes-excursao/{id}/localizacao") public ResponseEntity<PosicaoExcursaoDTO> enviar(@PathVariable Long id,@jakarta.validation.Valid @RequestBody PosicaoRequest d){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.enviar(id,access.uid(),d));}
     @GetMapping("/execucoes-excursao/{id}/localizacao") public ResponseEntity<PosicaoExcursaoDTO> consultar(@PathVariable Long id){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.consultar(id,access.uid()));}
     @GetMapping(value="/execucoes-excursao/{id}/localizacao/eventos",produces="text/event-stream") public SseEmitter eventos(@PathVariable Long id,HttpServletRequest request,HttpServletResponse response){
         String uid=access.uid();cabecalhos(response);return streams.abrirContexto("U:"+uid,(Instant)request.getAttribute("firebaseExpiresAt"),()->{var p=service.consultar(id,uid);return new PosicaoStreamService.Atualizacao(p.estado(),p);});

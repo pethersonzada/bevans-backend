@@ -21,6 +21,23 @@ public class InscricaoExcursaoService {
     private final CredencialInscricaoExcursaoRepository credenciais;private final ParadaExcursaoRepository paradas;
     private final ConviteExcursaoService convites;private final ExcursaoService administracao;private final EntityManager em;private final Clock clock;
     private final ExecucaoExcursaoRepository execucoes;
+    @org.springframework.beans.factory.annotation.Value("${APP_INSCRICAO_IDEMPOTENCY_SECRET:}")
+    private String segredoIdempotencia;
+
+    private String tokenIdempotente(String convite, String chave) {
+        try { TokensExcursao.hash(chave); }
+        catch (IllegalArgumentException ex) { throw new IllegalArgumentException("Chave de idempotência inválida."); }
+        try {
+            byte[] segredo = Base64.getUrlDecoder().decode(Objects.toString(segredoIdempotencia,""));
+            if (segredo.length < 32) throw new IllegalStateException("Segredo de idempotência ausente.");
+            var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(segredo,"HmacSHA256"));
+            byte[] mensagem = ("bevans:inscricao:v1:"+TokensExcursao.hash(convite)+":"+chave).getBytes(StandardCharsets.UTF_8);
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(mensagem));
+        } catch (GeneralSecurityException | IllegalArgumentException | IllegalStateException ex) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Emissão idempotente indisponível.");
+        }
+    }
     public InscricaoExcursaoService(ExcursaoRepository e,InscricaoExcursaoRepository i,CredencialInscricaoExcursaoRepository c,
             ParadaExcursaoRepository p,ConviteExcursaoService v,ExcursaoService a,EntityManager em,Clock clock,ExecucaoExcursaoRepository execucoes){
         excursoes=e;inscricoes=i;credenciais=c;paradas=p;convites=v;administracao=a;this.em=em;this.clock=clock;this.execucoes=execucoes;
@@ -34,9 +51,24 @@ public class InscricaoExcursaoService {
         var c=credenciais.findByTokenHash(hash).orElseThrow(this::ausente);if(!c.getExpiraEm().isAfter(clock.instant()))throw ausente();return c;
     }
     @Transactional public CredencialInscricaoEmitidaDTO emitirCredencial(String convite){
+        return emitirCredencial(convite,null);
+    }
+    @Transactional public CredencialInscricaoEmitidaDTO emitirCredencial(String convite,String chaveIdempotencia){
         var v=convites.validar(convite);var e=lock(v.getExcursao().getId());em.refresh(v);convites.validar(convite);aberta(e);
-        if(credenciais.countByExcursaoId(e.getId())>=2000)throw conflito("Limite de credenciais emitidas nesta excursão.");
-        String token=TokensExcursao.gerar();Instant validade=clock.instant().plusSeconds(1800);
+        Instant agora = clock.instant();
+        credenciais.expurgarSemInscricao(e.getId(), agora);
+        String token=chaveIdempotencia==null?TokensExcursao.gerar():tokenIdempotente(convite,chaveIdempotencia);
+        if (chaveIdempotencia != null) {
+            var anterior=credenciais.findByTokenHash(TokensExcursao.hash(token)).orElse(null);
+            if (anterior != null) {
+                if (!anterior.getExcursao().getId().equals(e.getId()) || !anterior.getExpiraEm().isAfter(agora))
+                    throw conflito("A tentativa anterior expirou. Inicie uma nova solicitação.");
+                return new CredencialInscricaoEmitidaDTO(token,anterior.getExpiraEm());
+            }
+        }
+        if(credenciais.countByExcursaoIdAndExpiraEmAfter(e.getId(), agora)>=2000)
+            throw conflito("Limite de credenciais vigentes nesta excursão.");
+        Instant validade=agora.plusSeconds(1800);
         if(validade.isAfter(e.getPartidaEm()))validade=e.getPartidaEm();
         var c=new CredencialInscricaoExcursao();c.criar(e,TokensExcursao.hash(token),validade);credenciais.saveAndFlush(c);
         return new CredencialInscricaoEmitidaDTO(token,validade);

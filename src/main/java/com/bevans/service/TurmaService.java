@@ -158,16 +158,7 @@ public class TurmaService {
         turma.setNome(turma.getNome().trim());
         validarCapacidade(turma.getCapacidade());
 
-        if (turma.getCodigoConvite() == null
-                || turma.getCodigoConvite().isBlank()) {
-
-            turma.setCodigoConvite(
-                    UUID.randomUUID()
-                            .toString()
-                            .substring(0, 6)
-                            .toUpperCase()
-            );
-        }
+        turma.setCodigoConvite(novoCodigoConvite());
 
         // Permite criar um rascunho antes da seleção no mapa.
         // Uma origem ou destino informado continua exigindo validação.
@@ -238,10 +229,12 @@ public class TurmaService {
                 .collect(Collectors.toList());
     }
 
+    @Transactional
     public void removerAluno(
             Long turmaId,
             Long alunoId
     ) {
+        bloquearTurmaSemViagemAtiva(turmaId);
         AlunoTurma vinculo = alunoTurmaRepository
                 .findByTurmaIdAndAlunoId(
                         turmaId,
@@ -602,6 +595,20 @@ public class TurmaService {
                 capacidade == null ? null : Math.max(0L, capacidade.longValue() - ocupados), capacidade != null);
     }
 
+    private static final java.security.SecureRandom RANDOM_CONVITE = new java.security.SecureRandom();
+    private static final String ALFABETO_CONVITE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    private String novoCodigoConvite() {
+        for (int tentativa = 0; tentativa < 8; tentativa++) {
+            StringBuilder codigo = new StringBuilder(12);
+            for (int i = 0; i < 12; i++) {
+                codigo.append(ALFABETO_CONVITE.charAt(RANDOM_CONVITE.nextInt(ALFABETO_CONVITE.length())));
+            }
+            if (turmaRepository.findByCodigoConvite(codigo.toString()).isEmpty()) return codigo.toString();
+        }
+        throw new ConflitoException("Não foi possível reservar um código de convite. Tente novamente.");
+    }
+
     @Transactional
     public Turma regenerarCodigoConvite(
             Long turmaId
@@ -615,38 +622,23 @@ public class TurmaService {
                 );
 
         entityManager.refresh(turma, LockModeType.PESSIMISTIC_WRITE);
-        turma.setCodigoConvite(
-                UUID.randomUUID()
-                        .toString()
-                        .substring(0, 6)
-                        .toUpperCase()
-        );
+        turma.setCodigoConvite(novoCodigoConvite());
 
         return turmaRepository.save(turma);
     }
 
+    private Turma bloquearTurmaSemViagemAtiva(Long turmaId) {
+        Turma turma = turmaRepository.lockById(turmaId)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Turma não encontrada."));
+        entityManager.refresh(turma, LockModeType.PESSIMISTIC_WRITE);
+        if (turma.isExcluido() || viagemRepository.existsByTurmaIdAndStatus(turmaId, "EM_ANDAMENTO")) {
+            throw new TurmaComRotaAtivaException("Não é possível alterar vínculos ou excluir turma com viagem em andamento.");
+        }
+        return turma;
+    }
+
     @Transactional
     public void deletarTurma(Long turmaId) {
-        Turma turma = turmaRepository
-                .findById(turmaId)
-                .orElseThrow(() ->
-                        new RecursoNaoEncontradoException(
-                                "Turma não encontrada."
-                        )
-                );
-
-        // Impede excluir uma turma com viagem ativa.
-        viagemRepository.findFirstByTurmaIdAndStatus(
-                turmaId,
-                "EM_ANDAMENTO"
-        ).ifPresent(viagem -> {
-            throw new TurmaComRotaAtivaException(
-                    "Não é possível excluir uma turma "
-                    + "com rota em andamento."
-            );
-        });
-
-        // Exclusão lógica, preservando histórico.
-        turmaRepository.delete(turma);
+        turmaRepository.delete(bloquearTurmaSemViagemAtiva(turmaId));
     }
 }

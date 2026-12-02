@@ -25,13 +25,20 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
     private final Set<String> proxiesConfiaveis;
     private final Map<String, Integer> contagens = new HashMap<>();
     private Instant inicio;
-    private int total;
+    public record Escopo(Long excursaoId,String hash) {}
+    private final java.util.function.Function<HttpServletRequest,Escopo> resolver;
+    private static final int LIMITE_EMERGENCIA = 6000;
+    private static final int LIMITE_ORIGEM_BRUTA = 600;
 
     public LimiteConvitesFilter(Clock clock) {
         this(clock, Set.of());
     }
 
     public LimiteConvitesFilter(Clock clock, Set<String> proxies) {
+        this(clock,proxies,null);
+    }
+    public LimiteConvitesFilter(Clock clock,Set<String> proxies,java.util.function.Function<HttpServletRequest,Escopo> resolver) {
+        this.resolver=resolver==null?r->null:resolver;
         this.clock = Objects.requireNonNull(clock);
         var ips = new HashSet<String>();
         for (String proxy : proxies) {
@@ -91,24 +98,38 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
                     || uri.startsWith("/publico/excursoes/operacao/"))) {
             return "CONSULTA";
         }
+        if ("GET".equals(request.getMethod())) return "CONVITE";
         return "PADRAO";
     }
 
-    private synchronized boolean permitir(String ip, String classe) {
+    private void renovarJanela() {
         if (!clock.instant().isBefore(inicio.plusSeconds(60))) {
             contagens.clear();
-            total = 0;
             inicio = clock.instant();
         }
-        int limite = "CONSULTA".equals(classe) ? LIMITE_CONSULTA : LIMITE_PADRAO;
-        String chave = classe + "|" + ip;
-        if (total >= LIMITE_GLOBAL || contagens.getOrDefault(chave, 0) >= limite
-                || (!contagens.containsKey(chave) && contagens.size() >= MAX_CHAVES)) {
-            return false;
-        }
-        contagens.merge(chave, 1, Integer::sum);
-        total++;
+    }
+    private boolean abaixo(String chave,int limite) { return contagens.getOrDefault(chave,0)<limite; }
+    private boolean consumir(Map<String,Integer> limites) {
+        if (limites.entrySet().stream().anyMatch(e->!abaixo(e.getKey(),e.getValue()))) return false;
+        long novas=limites.keySet().stream().filter(c->!contagens.containsKey(c)).count();
+        if(contagens.size()+novas>MAX_CHAVES)return false;
+        limites.keySet().forEach(c->contagens.merge(c,1,Integer::sum));
         return true;
+    }
+    // Proteção antes das consultas ao banco. A quota de emergência é compartilhada apenas dentro da classe.
+    private synchronized boolean admitir(String ip,String classe) {
+        renovarJanela();
+        return consumir(Map.of("E|"+classe,LIMITE_EMERGENCIA,"B|"+classe+"|"+ip,LIMITE_ORIGEM_BRUTA));
+    }
+    private synchronized boolean permitir(String ip,String classe,Escopo escopo) {
+        renovarJanela();
+        int limite="CONSULTA".equals(classe)?LIMITE_CONSULTA:LIMITE_PADRAO;
+        String grupo=classe+"|"+(escopo==null?"SEM_ESCOPO":escopo.excursaoId());
+        Map<String,Integer> limites=new HashMap<>();
+        limites.put("G|"+grupo,LIMITE_GLOBAL);
+        limites.put("O|"+grupo+"|"+ip,limite);
+        if(escopo!=null)limites.put("C|"+classe+"|"+escopo.hash(),limite);
+        return consumir(limites);
     }
 
     @Override
@@ -123,7 +144,16 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
             HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         response.setHeader("Cache-Control", "no-store");
-        if (!permitir(origem(request), classe(request))) {
+        String ip=origem(request), tipo=classe(request);
+        boolean admitido=admitir(ip,tipo);
+        Escopo escopo=null;
+        if(admitido){
+            try{escopo=resolver.apply(request);}
+            catch(org.springframework.dao.DataAccessException ex){
+                HttpErrorWriter.write(request,response,503,"Consulta temporariamente indisponível.");return;
+            }
+        }
+        if (!admitido || !permitir(ip,tipo,escopo)) {
             response.setHeader("Retry-After", "60");
             HttpErrorWriter.write(request, response, 429,
                     "Limite temporário de solicitações. Tente novamente mais tarde.");

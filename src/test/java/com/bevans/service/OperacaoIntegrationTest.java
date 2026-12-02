@@ -129,6 +129,22 @@ class OperacaoIntegrationTest {
                 new OrdemRoteiroDTO.Pedido("fixture", inversa, "SALVAR")));
     }
 
+    @Test void rascunhoDoDiaComNovoPassageiroPodeSerRevistoSemPerderNinguem() {
+        var c = cenario();
+        String uid = c.dono().getFirebaseUid();
+        Long turma = c.turma().getId();
+        var anterior = service.previaOrdem(turma, "IDA", null, uid);
+        service.salvarPreviaOrdem(turma, "IDA", null, uid,
+                new OrdemRoteiroDTO.Pedido(anterior.versao(), anterior.sugerida(), "SALVAR"));
+        var novo = passageiroAdicional(c, -8.16);
+        var atual = service.previaOrdem(turma, "IDA", null, uid);
+        assertEquals("RASCUNHO_DESATUALIZADO", atual.origem());
+        assertTrue(atual.sugerida().contains("PASSAGEIRO:" + novo.getId()));
+        service.salvarPreviaOrdem(turma, "IDA", null, uid,
+                new OrdemRoteiroDTO.Pedido(atual.versao(), atual.sugerida(), "SALVAR"));
+        assertEquals("MANUAL", service.previaOrdem(turma, "IDA", null, uid).origem());
+    }
+
     @Test void reordenarVoltaRespeitaDesembarquesVersaoEAtualizaPosicaoParaPassageiro() {
         var c = cenario();
         passageiroAdicional(c, -8.16); passageiroAdicional(c, -8.18);

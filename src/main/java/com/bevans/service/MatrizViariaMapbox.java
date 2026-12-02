@@ -15,6 +15,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import com.bevans.service.OrcamentoMatrizViaria.Modalidade;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -27,24 +35,50 @@ public class MatrizViariaMapbox {
     private final boolean enabled;
     private final String token;
     private final HttpClient client;
-    private final ObjectMapper json=new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(MatrizViariaMapbox.class);
+    static final int LIMITE_PONTOS = 200;
+    private final ObjectMapper json = new ObjectMapper();
+    private final OrcamentoMatrizViaria orcamento;
+    private final int cacheSegundos;
+    private final Semaphore calculos = new Semaphore(2);
+    private final AtomicLong suspensaAte = new AtomicLong(Long.MIN_VALUE);
+    private final Map<List<String>, CompletableFuture<long[][]>> emCurso = new HashMap<>();
+    private final Map<List<String>, Cache> cache = new LinkedHashMap<>(16, 0.75f, true);
+    private record Cache(long[][] custo, long ate) {}
 
     @Autowired
     public MatrizViariaMapbox(@Value("${APP_MAPBOX_MATRIX_ENABLED:false}") boolean enabled,
-                             @Value("${APP_MAPBOX_MATRIX_TOKEN:}") String token){
+                             @Value("${APP_MAPBOX_MATRIX_TOKEN:}") String token,
+                             OrcamentoMatrizViaria orcamento,
+                             @Value("${APP_MAPBOX_MATRIX_CACHE_SECONDS:0}") int cacheSegundos) {
+        this(enabled, token, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build(), orcamento, cacheSegundos);
+    }
+
+    MatrizViariaMapbox(boolean enabled, String token) {
         this(enabled, token, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
     }
 
     MatrizViariaMapbox(boolean enabled, String token, HttpClient client) {
+        this(enabled, token, client, null, 0);
+    }
+
+    MatrizViariaMapbox(boolean enabled, String token, HttpClient client, OrcamentoMatrizViaria orcamento, int cacheSegundos) {
+        if (cacheSegundos < 0 || cacheSegundos > 300) throw new IllegalArgumentException("Duração de cache Matrix inválida.");
+        this.orcamento = orcamento;
+        this.cacheSegundos = cacheSegundos;
         this.enabled = enabled;
         this.token = token.trim();
         this.client = client;
     }
     public boolean habilitada(){return enabled;}
 
-    public long[][] calcular(double[] lats,double[] lons){
+    public long[][] calcular(double[] lats, double[] lons) {
+        return calcular(lats, lons, Modalidade.PRIVADA_PORTA_A_PORTA);
+    }
+
+    public long[][] calcular(double[] lats,double[] lons, Modalidade modalidade){
         if(token.isEmpty())throw indisponivel("Configure a matriz viária no servidor.");
-        if(lats.length!=lons.length||lats.length<2)throw new IllegalArgumentException("Pontos inválidos.");
+        if(lats.length!=lons.length||lats.length<2||lats.length>LIMITE_PONTOS)throw new IllegalArgumentException("Pontos inválidos.");
         // Coordenadas idênticas (ex.: vários moradores do mesmo residencial) compartilham custo.
         var unicos=new ArrayList<String>();var indices=new LinkedHashMap<String,Integer>();int[] mapa=new int[lats.length];
         for(int i=0;i<lats.length;i++){
@@ -54,20 +88,74 @@ public class MatrizViariaMapbox {
             if(!indices.containsKey(ponto)){indices.put(ponto,unicos.size());unicos.add(ponto);}
             mapa[i]=indices.get(ponto);
         }
-        int n=unicos.size();long[][] custo=new long[n][n];
-        // Um pedido para até 25 pontos; acima disso, blocos de até 12 origens
-        // e 12 destinos respeitam o limite de 25 coordenadas por requisição.
-        long prazo=System.nanoTime()+Duration.ofSeconds(12).toNanos();
-        if (n > 1) preencherCusto(unicos, custo, prazo);
+        // A ordem de entrada não interfere na identidade dos pares direcionais.
+        var chave = unicos.stream().sorted().toList();
+        var posicoes = new HashMap<String, Integer>();
+        for (int i = 0; i < chave.size(); i++) posicoes.put(chave.get(i), i);
+        for (int i = 0; i < mapa.length; i++) mapa[i] = posicoes.get(unicos.get(mapa[i]));
+        long[][] custo = chave.size() == 1 ? new long[1][1] : obterCusto(chave, modalidade);
         long[][] resultado=new long[lats.length][lats.length];
         for(int i=0;i<mapa.length;i++)for(int j=0;j<mapa.length;j++)resultado[i][j]=custo[mapa[i]][mapa[j]];
         return resultado;
     }
 
+    private long[][] obterCusto(List<String> chave, Modalidade modalidade) {
+        CompletableFuture<long[][]> futuro;
+        boolean lider;
+        long prazo = System.nanoTime() + Duration.ofSeconds(12).toNanos();
+        synchronized (emCurso) {
+            long agora = System.nanoTime();
+            var salvo = cache.get(chave);
+            if (salvo != null && agora < salvo.ate()) return salvo.custo();
+            cache.remove(chave);
+            futuro = emCurso.get(chave);
+            lider = futuro == null;
+            if (lider) {
+                if (agora < suspensaAte.get()) throw indisponivel("Matriz viária em intervalo de recuperação.");
+                if (!calculos.tryAcquire()) throw indisponivel("Matriz viária ocupada. Tente novamente.");
+                futuro = new CompletableFuture<>();
+                emCurso.put(chave, futuro);
+            }
+        }
+        if (!lider) {
+            try {
+                return futuro.get(tempoRestante(prazo), TimeUnit.NANOSECONDS);
+            } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof ResponseStatusException status) throw status;
+                throw indisponivel("Matriz viária indisponível.");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw indisponivel("Cálculo de rota interrompido.");
+            } catch (TimeoutException ex) {
+                throw indisponivel("Tempo limite ao calcular a rota pelas ruas.");
+            }
+        }
+        try {
+            var custo = new long[chave.size()][chave.size()];
+            preencherCusto(chave, custo, prazo, modalidade);
+            synchronized (emCurso) {
+                if (cacheSegundos > 0) {
+                    cache.put(chave, new Cache(custo, System.nanoTime() + TimeUnit.SECONDS.toNanos(cacheSegundos)));
+                    if (cache.size() > 12) cache.remove(cache.keySet().iterator().next());
+                }
+            }
+            futuro.complete(custo);
+            return custo;
+        } catch (RuntimeException ex) {
+            futuro.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            synchronized (emCurso) {
+                emCurso.remove(chave);
+                calculos.release();
+            }
+        }
+    }
+
     private record Bloco(int linha, int coluna, int linhas, int colunas,
             CompletableFuture<HttpResponse<String>> resposta) {}
 
-    private void preencherCusto(List<String> unicos, long[][] custo, long prazo) {
+    private void preencherCusto(List<String> unicos, long[][] custo, long prazo, Modalidade modalidade) {
         int n = unicos.size();
         int tamanho = n <= 25 ? n : 12;
         // Duas requisições em voo por cálculo, com o mesmo orçamento de tempo
@@ -86,7 +174,17 @@ public class MatrizViariaMapbox {
                     String url = "https://api.mapbox.com/directions-matrix/v1/mapbox/driving/" + String.join(";", pontos)
                         + "?annotations=duration&sources=" + src + "&destinations=" + dst
                         + "&access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+                    if (System.nanoTime() < suspensaAte.get()) throw indisponivel("Matriz viária em intervalo de recuperação.");
+                    int elementos = origens.size() * destinos.size();
+                    if (orcamento != null) {
+                        try {
+                            orcamento.reservar(modalidade, elementos);
+                        } catch (DataAccessException ex) {
+                            throw indisponivel("Contador da matriz viária indisponível. Confira a migração 026.");
+                        }
+                    }
                     var req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofNanos(tempoRestante(prazo))).GET().build();
+                    log.debug("matrix_envio modalidade={} elementos_reservados={}", modalidade, elementos);
                     emVoo.add(new Bloco(i, j, origens.size(), destinos.size(),
                         client.sendAsync(req, HttpResponse.BodyHandlers.ofString())));
                     if (emVoo.size() == 2) receberBloco(emVoo.removeFirst(), custo, prazo);
@@ -112,6 +210,13 @@ public class MatrizViariaMapbox {
         try {
             var resposta = bloco.resposta().get(tempoRestante(prazo), TimeUnit.NANOSECONDS);
             if (resposta.statusCode() != 200) {
+                if (resposta.statusCode() == 429) {
+                    suspender(resposta.headers().firstValue("Retry-After").orElse(""), 60);
+                } else if (resposta.statusCode() >= 500) {
+                    suspender("", 5);
+                } else if (resposta.statusCode() == 401 || resposta.statusCode() == 403) {
+                    suspender("", 60);
+                }
                 throw indisponivel("Serviço de matriz viária indisponível (HTTP " + resposta.statusCode() + ").");
             }
             var parte = interpretar(json.readTree(resposta.body()), bloco.linhas(), bloco.colunas());
@@ -128,6 +233,22 @@ public class MatrizViariaMapbox {
         } finally {
             if (!bloco.resposta().isDone()) bloco.resposta().cancel(true);
         }
+    }
+
+    private void suspender(String retryAfter, long padrao) {
+        long segundos = padrao;
+        try {
+            segundos = Long.parseLong(retryAfter);
+        } catch (NumberFormatException ex) {
+            try {
+                segundos = Duration.between(java.time.Instant.now(),
+                        ZonedDateTime.parse(retryAfter, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()).toSeconds();
+            } catch (java.time.format.DateTimeParseException ignorado) {
+                // Sem Retry-After utilizável, mantém o intervalo padrão.
+            }
+        }
+        long nanos = TimeUnit.SECONDS.toNanos(Math.max(1, Math.min(86400, segundos)));
+        suspensaAte.accumulateAndGet(System.nanoTime() + nanos, Math::max);
     }
 
     static long[][] interpretar(JsonNode resposta,int linhas,int colunas){

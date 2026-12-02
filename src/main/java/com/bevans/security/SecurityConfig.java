@@ -58,6 +58,7 @@ public class SecurityConfig {
                             List.of("Authorization", "Content-Type",
                                     "Accept", "Bypass-Tunnel-Reminder", "X-Convite", "X-Inscricao")
                     );
+                    config.setExposedHeaders(List.of("Retry-After", "X-Geocoding-Attribution"));
                     return config;
                 });
 

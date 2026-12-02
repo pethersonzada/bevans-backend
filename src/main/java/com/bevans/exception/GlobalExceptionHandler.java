@@ -172,6 +172,7 @@ public class GlobalExceptionHandler {
             var campos=new LinkedHashMap<Object,Object>(body);campos.put("codigo",conflito.getCodigo());
             return ResponseEntity.status(resultado.getStatusCode()).body(campos);
         }
-        return resultado;
+        return ResponseEntity.status(resultado.getStatusCode()).headers(resultado.getHeaders())
+                .headers(ex.getHeaders()).body(resultado.getBody());
     }
 }

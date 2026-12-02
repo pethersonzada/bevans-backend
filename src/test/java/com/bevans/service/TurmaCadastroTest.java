@@ -18,12 +18,11 @@ class TurmaCadastroTest {
     @Mock UsuarioRepository usuarios;
     @Mock AlunoTurmaRepository vinculos;
     @Mock ViagemRepository viagens;
-    @Mock GeocodingService geocoding;
     @Mock jakarta.persistence.EntityManager entityManager;
     TurmaService service;
 
     @BeforeEach void setup() {
-        service = new TurmaService(turmas, usuarios, vinculos, viagens, geocoding, entityManager);
+        service = new TurmaService(turmas, usuarios, vinculos, viagens, entityManager);
     }
 
     Turma rascunho() {
@@ -51,14 +50,12 @@ class TurmaCadastroTest {
         assertNotNull(turma.getCodigoConvite());
         assertNull(turma.getId());
         assertFalse(turma.isExcluido());
-        verifyNoInteractions(geocoding);
     }
 
     @Test void nomeSemPinNaoGeocodificaNemSalva() {
         Turma turma = rascunho();
         turma.setDestinoNome("Rua sem número");
         assertThrows(IllegalArgumentException.class, () -> service.criarTurma(turma));
-        verifyNoInteractions(geocoding);
         verify(turmas, never()).save(any());
     }
 
@@ -87,7 +84,6 @@ class TurmaCadastroTest {
         assertEquals(-35.0, turma.getOrigemLongitude());
         assertEquals(-8.1, turma.getDestinoLatitude());
         assertEquals(-35.1, turma.getDestinoLongitude());
-        verifyNoInteractions(geocoding);
     }
 
     @Test void mesmoNomeComNovoPinPersisteCoordenadas() {
@@ -101,6 +97,5 @@ class TurmaCadastroTest {
         service.atualizarTurma(7L, patch);
         assertEquals(-8.2, turma.getOrigemLatitude());
         verify(turmas).save(turma);
-        verifyNoInteractions(geocoding);
     }
 }

@@ -89,7 +89,13 @@ public class GeocodingService {
             var falha = ex instanceof ResponseStatusException status ? status : indisponivel();
             synchronized (this) {
                 String segundos = falha.getHeaders().getFirst("Retry-After");
-                if (segundos != null) bloqueadoAte = Math.max(bloqueadoAte, clock.millis() + Long.parseLong(segundos) * 1000);
+                if (segundos != null) {
+                    try {
+                        bloqueadoAte = Math.max(bloqueadoAte, clock.millis() + Math.min(86_400, Long.parseLong(segundos)) * 1000);
+                    } catch (NumberFormatException ignorado) {
+                        bloqueadoAte = Math.max(bloqueadoAte, clock.millis() + 60_000);
+                    }
+                }
             }
             futuro.completeExceptionally(falha);
             throw falha;
@@ -140,6 +146,8 @@ public class GeocodingService {
         if (entrada == null || entrada.mode() == null) throw new IllegalArgumentException("Informe o modo de pesquisa.");
         String query = texto(entrada.query(), 3, 180, "consulta");
         if (entrada.mode() == Modo.NUMBER) {
+            if (entrada.proximity() != null && !coordenadas(entrada.proximity().latitude(), entrada.proximity().longitude()))
+                throw new IllegalArgumentException("Proximidade inválida.");
             if (entrada.base() == null) throw new IllegalArgumentException("Informe rua, número e município.");
             var base = entrada.base();
             String numero = texto(base.numero(), 1, 16, "número");

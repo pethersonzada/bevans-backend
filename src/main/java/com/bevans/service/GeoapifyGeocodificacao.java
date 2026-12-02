@@ -15,6 +15,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,8 +69,9 @@ class GeoapifyGeocodificacao implements ProvedorGeocodificacao {
         params.put("apiKey", chave);
         var req = HttpRequest.newBuilder(URI.create("https://api.geoapify.com/v1/geocode/" + caminho + "?" + query(params)))
                 .timeout(Duration.ofSeconds(5)).GET().build();
+        var pendente = http.sendAsync(req, HttpResponse.BodyHandlers.ofString());
         try {
-            var resposta = http.send(req, HttpResponse.BodyHandlers.ofString());
+            var resposta = pendente.get(5, TimeUnit.SECONDS);
             if (resposta.statusCode() == 429) {
                 throw GeocodingService.limite(retryAfter(resposta.headers().firstValue("Retry-After").orElse("")));
             }
@@ -78,8 +82,10 @@ class GeoapifyGeocodificacao implements ProvedorGeocodificacao {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw GeocodingService.indisponivel();
-        } catch (java.io.IOException ex) {
+        } catch (java.io.IOException | ExecutionException | TimeoutException ex) {
             throw GeocodingService.indisponivel();
+        } finally {
+            if (!pendente.isDone()) pendente.cancel(true);
         }
     }
 

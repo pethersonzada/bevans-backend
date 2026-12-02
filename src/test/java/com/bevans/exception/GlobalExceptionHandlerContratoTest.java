@@ -39,10 +39,10 @@ class GlobalExceptionHandlerContratoTest {
     void dadosInvalidosRetornam400() {
         verificar(
                 handler.argumentoInvalido(
-                        new IllegalArgumentException("ID inválido"),
+                        new IllegalArgumentException("ID inválido: segredo-sintetico"),
                         request()
                 ),
-                400, "ID inválido"
+                400, "Dados da requisição inválidos. Revise os campos informados."
         );
     }
 

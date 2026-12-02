@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
-@Import({ExcursaoService.class,ConviteExcursaoService.class,InscricaoExcursaoService.class,RoteiroExcursaoService.class,ExecucaoExcursaoService.class,ConviteExcursaoIntegrationTest.Tempo.class})
+@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,ExcursaoService.class,ConviteExcursaoService.class,InscricaoExcursaoService.class,RoteiroExcursaoService.class,ExecucaoExcursaoService.class,ConviteExcursaoIntegrationTest.Tempo.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class InscricaoExcursaoIntegrationTest {
     @Autowired ExcursaoService excursoes;@Autowired ConviteExcursaoService convites;@Autowired InscricaoExcursaoService service;

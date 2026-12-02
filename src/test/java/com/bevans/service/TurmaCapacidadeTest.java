@@ -18,10 +18,9 @@ class TurmaCapacidadeTest {
     @Mock UsuarioRepository usuarios;
     @Mock AlunoTurmaRepository vinculos;
     @Mock ViagemRepository viagens;
-    @Mock GeocodingService geocoding;
     @Mock jakarta.persistence.EntityManager entityManager;
     TurmaService service;
-    @BeforeEach void setup() { service = new TurmaService(turmas,usuarios,vinculos,viagens,geocoding,entityManager); }
+    @BeforeEach void setup() { service = new TurmaService(turmas,usuarios,vinculos,viagens,entityManager); }
 
     @Test void naoReduzAbaixoDeAprovados() {
         Turma turma = new Turma(); turma.setCapacidade(12);

@@ -78,4 +78,76 @@ class MatrizViariaMapboxTest {
         var m=matriz.calcular(new double[]{-8,-8,-8},new double[]{-35,-35,-35});
         assertArrayEquals(new long[]{0,0,0},m[1]);
     }
+    @Test void reutilizaMatrizCanonicaSemPerderDirecaoOuContabilizarDuasVezes() {
+        var cliente = mock(HttpClient.class);
+        var orcamento = mock(OrcamentoMatrizViaria.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> resposta = mock(HttpResponse.class);
+        when(resposta.statusCode()).thenReturn(200);
+        when(resposta.body()).thenReturn("{\"code\":\"Ok\",\"durations\":[[0,12],[40,0]]}");
+        when(cliente.sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(CompletableFuture.completedFuture(resposta));
+        var matriz = new MatrizViariaMapbox(true, "fixture", cliente, orcamento, 5);
+        var modalidade = OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL;
+        assertArrayEquals(new long[]{0, 12_000}, matriz.calcular(new double[]{1, 2}, new double[]{0, 0}, modalidade)[0]);
+        assertArrayEquals(new long[]{0, 40_000, 0}, matriz.calcular(new double[]{2, 1, 2}, new double[]{0, 0, 0}, modalidade)[0]);
+        verify(orcamento).reservar(modalidade, 4);
+        verify(cliente).sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
+
+    @Test void consultasSimultaneasCompartilhamRequisicaoMesmoComCacheDesabilitado() throws Exception {
+        var cliente = mock(HttpClient.class);
+        var contador = mock(OrcamentoMatrizViaria.class);
+        var envio = new java.util.concurrent.CountDownLatch(1);
+        var pendente = new CompletableFuture<HttpResponse<String>>();
+        when(cliente.sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenAnswer(invocacao -> {
+                    envio.countDown();
+                    return pendente;
+                });
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> resposta = mock(HttpResponse.class);
+        when(resposta.statusCode()).thenReturn(200);
+        when(resposta.body()).thenReturn("{\"code\":\"Ok\",\"durations\":[[0,12],[40,0]]}");
+        var matriz = new MatrizViariaMapbox(true, "fixture", cliente, contador, 0);
+        var modalidade = OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL;
+        var lider = CompletableFuture.supplyAsync(() -> matriz.calcular(new double[]{1, 2}, new double[]{0, 0}, modalidade));
+        try {
+            assertTrue(envio.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            var seguidor = new java.util.concurrent.FutureTask<>(() ->
+                    matriz.calcular(new double[]{2, 1}, new double[]{0, 0}, modalidade));
+            var thread = Thread.ofPlatform().start(seguidor);
+            long prazo = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+            while (thread.getState() != Thread.State.TIMED_WAITING && thread.isAlive() && System.nanoTime() < prazo)
+                Thread.sleep(5);
+            assertEquals(Thread.State.TIMED_WAITING, thread.getState());
+            pendente.complete(resposta);
+            assertArrayEquals(new long[]{0, 12_000}, lider.get(3, java.util.concurrent.TimeUnit.SECONDS)[0]);
+            assertArrayEquals(new long[]{0, 40_000}, seguidor.get(3, java.util.concurrent.TimeUnit.SECONDS)[0]);
+            verify(contador).reservar(modalidade, 4);
+            verify(cliente).sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+        } finally {
+            pendente.complete(resposta);
+        }
+    }
+
+    @Test void contabilizaFalhaERecuaAntesDeEnviarOutraConsulta() {
+        var cliente = mock(HttpClient.class);
+        var orcamento = mock(OrcamentoMatrizViaria.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> resposta = mock(HttpResponse.class);
+        when(resposta.statusCode()).thenReturn(429);
+        when(resposta.headers()).thenReturn(java.net.http.HttpHeaders.of(
+                java.util.Map.of("Retry-After", java.util.List.of("10")), (nome, valor) -> true));
+        when(cliente.sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(CompletableFuture.completedFuture(resposta));
+        var matriz = new MatrizViariaMapbox(true, "fixture", cliente, orcamento, 0);
+        var modalidade = OrcamentoMatrizViaria.Modalidade.EXCURSAO;
+        assertEquals(503, assertThrows(ResponseStatusException.class,
+                () -> matriz.calcular(new double[]{1, 2}, new double[]{0, 0}, modalidade)).getStatusCode().value());
+        assertTrue(assertThrows(ResponseStatusException.class,
+                () -> matriz.calcular(new double[]{1, 3}, new double[]{0, 0}, modalidade)).getReason().contains("recuperação"));
+        verify(orcamento).reservar(modalidade, 4);
+        verify(cliente).sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
 }

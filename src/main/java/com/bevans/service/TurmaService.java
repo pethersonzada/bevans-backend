@@ -37,7 +37,6 @@ public class TurmaService {
     private final UsuarioRepository usuarioRepository;
     private final AlunoTurmaRepository alunoTurmaRepository;
     private final ViagemRepository viagemRepository;
-    private final GeocodingService geocodingService;
     private final EntityManager entityManager;
 
     public TurmaService(
@@ -45,14 +44,12 @@ public class TurmaService {
             UsuarioRepository usuarioRepository,
             AlunoTurmaRepository alunoTurmaRepository,
             ViagemRepository viagemRepository,
-            GeocodingService geocodingService,
             EntityManager entityManager
     ) {
         this.turmaRepository = turmaRepository;
         this.usuarioRepository = usuarioRepository;
         this.alunoTurmaRepository = alunoTurmaRepository;
         this.viagemRepository = viagemRepository;
-        this.geocodingService = geocodingService;
         this.entityManager = entityManager;
     }
 

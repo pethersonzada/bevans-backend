@@ -31,10 +31,15 @@ class UpgradeMainSchemaPostgresIT {
             try(var paths=Files.list(Path.of("docs/migrations"))){
                 var scripts=paths.filter(p->p.toString().endsWith(".sql")).sorted().toList();
                 assertTrue(scripts.size()>=22,"Migrações de uma versão anterior foram removidas.");
+                int esperado = 1;
                 for(int i=0;i<scripts.size();i++){
                     String nome=scripts.get(i).getFileName().toString();
                     assertTrue(nome.length()>8 && nome.substring(0,3).matches("[0-9]{3}") && (nome.charAt(3)=='-' || nome.charAt(3)=='_') && nome.endsWith(".sql"),"Nome de migração inválido: "+nome);
-                    assertEquals(i+1,Integer.parseInt(nome.substring(0,3)),"Sequência de migrações interrompida: "+nome);
+                    int numero = Integer.parseInt(nome.substring(0,3));
+                    // O script 025 de notificações já foi usado na VM, mas está
+                    // fora deste Git. A nova migração não pode ocupar esse número.
+                    if (esperado == 25 && numero == 26) esperado++;
+                    assertEquals(esperado++, numero, "Sequência de migrações interrompida: "+nome);
                 }
                 for(Path script:scripts)ScriptUtils.executeSqlScript(c,new FileSystemResource(script));
             }

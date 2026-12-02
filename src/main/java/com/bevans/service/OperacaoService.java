@@ -19,17 +19,38 @@ public class OperacaoService {
     private final OperacaoViagemRepository operacoes;private final RegistroOperacionalRepository registros;private final EventoOperacionalRepository eventos;
     private final ViagemRepository viagens;private final ExecucaoExcursaoRepository execucoes;private final TurmaRepository turmas;
     private final ExcursaoRepository excursoes;private final UsuarioRepository usuarios;private final AlunoTurmaRepository vinculos;
-    private final RotaPublicaRepository publicas;private final ParadaPublicaRepository paradas;private final EmbarqueRepository embarques;
+    private final RotaPublicaRepository publicas;
     private final PresencaRepository presencas;private final InscricaoExcursaoRepository inscricoes;private final CredencialInscricaoExcursaoRepository credenciais;
     private final ColetaPrivadaService coletas;private final EntityManager em;private final Clock clock;private final ApplicationEventPublisher publisher;
     public OperacaoService(OperacaoViagemRepository o,RegistroOperacionalRepository r,EventoOperacionalRepository e,ViagemRepository v,
             ExecucaoExcursaoRepository x,TurmaRepository t,ExcursaoRepository ex,UsuarioRepository u,AlunoTurmaRepository a,
-            RotaPublicaRepository p,ParadaPublicaRepository pp,EmbarqueRepository b,PresencaRepository pr,InscricaoExcursaoRepository i,
+            RotaPublicaRepository p,PresencaRepository pr,InscricaoExcursaoRepository i,
             CredencialInscricaoExcursaoRepository c,ColetaPrivadaService cp,EntityManager em,Clock clock,ApplicationEventPublisher publisher){
-        operacoes=o;registros=r;eventos=e;viagens=v;execucoes=x;turmas=t;excursoes=ex;usuarios=u;vinculos=a;publicas=p;paradas=pp;embarques=b;presencas=pr;inscricoes=i;credenciais=c;coletas=cp;this.em=em;this.clock=clock;this.publisher=publisher;
+        operacoes=o;registros=r;eventos=e;viagens=v;execucoes=x;turmas=t;excursoes=ex;usuarios=u;vinculos=a;publicas=p;presencas=pr;inscricoes=i;credenciais=c;coletas=cp;this.em=em;this.clock=clock;this.publisher=publisher;
     }
     @org.springframework.beans.factory.annotation.Autowired private ViagemService cicloViagem;
     @org.springframework.beans.factory.annotation.Autowired private PosicaoViagemService gpsViagem;
+    @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
+    @org.springframework.beans.factory.annotation.Autowired private RoteiroPublicoOperacional roteiroPublico;
+
+    record EntradaPlano(List<PontoColetaPrivadaDTO> pontos, OrcamentoMatrizViaria.Modalidade modalidade) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public EntradaPlano entradaPlano(Long turma, String sentido, String modalidade, Long publicacao) {
+        if (viagens.findFirstByTurmaIdAndStatus(turma, "EM_ANDAMENTO").isPresent())
+            throw conflito("Já existe uma rota em andamento exclusivamente para esta turma.");
+        if ("PRIVADA".equals(modalidade)) {
+            if (coletas.usaParadas(turma, sentido)) return null;
+            return new EntradaPlano(coletas.roteiroPartida(turma, sentido, false),
+                    OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA);
+        }
+        if (!"PUBLICA".equals(modalidade) || publicacao == null) return null;
+        var rota = publicas.findById(publicacao).orElseThrow(this::naoEncontrado);
+        if (!rota.getTurma().getId().equals(turma)) throw conflito("Rota pública de outra turma.");
+        if (rota.getModo() == ModoRota.FIXA) return null;
+        return new EntradaPlano(roteiroPublico.pontos(rota, LocalDate.now(clock), sentido, true),
+                OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL);
+    }
 
     private static final double RAIO_CHEGADA_METROS=200;
     private void validarIdaPrivada(OperacaoViagem o){
@@ -115,7 +136,7 @@ public class OperacaoService {
     }
     private boolean ativa(OperacaoViagem o){return o.tipo==TipoOperacao.VIAGEM?"EM_ANDAMENTO".equals(o.viagem.getStatus()):o.execucao.getEstado()==EstadoExecucaoExcursao.EM_ANDAMENTO;}
     @EventListener @Transactional public void viagem(EventosDeViagem.Viagem e){
-        if("INICIADA".equals(e.tipo()))prepararViagem(viagens.findById(e.id()).orElseThrow(this::naoEncontrado));
+        if("INICIADA".equals(e.tipo()))prepararViagem(viagens.findById(e.id()).orElseThrow(this::naoEncontrado), e.plano(), false);
         else ciclo(TipoOperacao.VIAGEM,e.id(),e.tipo());
     }
     @EventListener @Transactional public void excursao(EventosDeViagem.Excursao e){
@@ -140,7 +161,7 @@ public class OperacaoService {
         Long identidade=aluno==null?inscricao.getId():aluno;if(!vistos.add(identidade))return;
         var r=new RegistroOperacional();r.operacao=o;r.aluno=aluno==null?null:em.getReference(Usuario.class,aluno);r.inscricao=inscricao;r.nome=nome;r.paradaId=parada;r.ordem=ordem;r.latitude=lat;r.longitude=lon;registros.save(r);
     }
-    private void prepararViagem(Viagem v){
+    private void prepararViagem(Viagem v, PlanejamentoLogistico.Plano plano, boolean legada){
         if(operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,v.getId()).isPresent())return;
         var o=nova(TipoOperacao.VIAGEM,v.getId(),v.getTurma().getMotorista(),v.getSentido());o.viagem=v;var vistos=new HashSet<Long>();
         LocalDate data=v.getIniciadaEm().atZone(clock.getZone()).toLocalDate();
@@ -153,12 +174,26 @@ public class OperacaoService {
             throw conflito("Rota pública de outra turma.");
         List<PontoColetaPrivadaDTO> rota;
         if(publica!=null){
-            rota=roteiroPublico(publica,data,v.getSentido());
+            rota = roteiroPublico.pontos(publica, data, v.getSentido(), true);
+            if (plano != null && publica.getModo() != ModoRota.FLEXIVEL)
+                throw conflito("O modo da rota mudou durante o planejamento.");
+            if (plano == null && !legada && publica.getModo() == ModoRota.FLEXIVEL && planejamento.usaMatriz())
+                throw conflito("O modo da rota mudou durante o planejamento.");
+            if (plano != null) rota = plano.aplicar(rota);
+            else if (publica.getModo() == ModoRota.FLEXIVEL)
+                rota = planejamento.planejar(rota, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, false).aplicar(rota);
         }else{
-            rota=coletas.roteiroSistema(v.getTurma().getId(),v.getSentido(),false);
+            if (plano == null && !legada && planejamento.usaMatriz() && !coletas.usaParadas(v.getTurma().getId(), v.getSentido()))
+                throw conflito("O modo da coleta mudou durante o planejamento.");
+            rota=coletas.roteiroPartida(v.getTurma().getId(),v.getSentido(),plano == null);
+            if (plano != null) rota = plano.aplicar(rota);
             var esperados=presencas.findByDataAndTurmaId(data,v.getTurma().getId()).stream().filter(p->PresencasEsperadas.inclui(p.getStatus(),v.getSentido())).map(p->p.getUsuario().getId()).collect(java.util.stream.Collectors.toSet());
             var presentes=rota.stream().flatMap(p->p.passageiros().stream()).map(PassageiroRotaDTO::getId).collect(java.util.stream.Collectors.toSet());
             if(!presentes.equals(esperados))throw conflito("Há passageiros sem ponto confirmado; revise o planejamento.");
+        }
+        var idsRoteiro = new HashSet<Long>();
+        for (var ponto : rota) for (var passageiro : ponto.passageiros()) {
+            if (!idsRoteiro.add(passageiro.getId())) throw conflito("Há passageiros em mais de um ponto do roteiro.");
         }
         try{o.salvarRoteiro(new ObjectMapper().writeValueAsString(rota));}catch(Exception ex){throw conflito("Não foi possível salvar o roteiro operacional.");}
         operacoes.saveAndFlush(o);int n=0;
@@ -166,40 +201,6 @@ public class OperacaoService {
         Integer capacidade=turmas.capacidadeAtual(v.getTurma().getId());
         if(capacidade!=null&&vistos.size()>capacidade)throw conflito("Passageiros confirmados excedem a capacidade da viagem.");
         registros.flush();publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_INICIADA","CICLO:"+o.id+":INICIADA"));
-    }
-
-    private void pontoPublicoValido(double lat,double lon){
-        if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(lat==0&&lon==0))throw conflito("Rota pública possui ponto sem coordenadas válidas.");
-    }
-    private List<PontoColetaPrivadaDTO> roteiroPublico(RotaPublica r,LocalDate data,String sentido){
-        boolean volta="VOLTA".equals(sentido);
-        if(!r.getAtiva()||!r.getPublicada())throw conflito("Publique e ative a rota pública antes de iniciar.");
-        if(!r.getDias().contains(data.getDayOfWeek())||(volta?r.getHorarioVolta():r.getHorarioIda())==null)throw conflito("A rota pública não funciona neste dia e sentido.");
-        var ps=new ArrayList<>(paradas.findByRotaIdOrderByOrdemAscIdAsc(r.getId()).stream().filter(ParadaPublica::getAtiva).toList());
-        if(volta)Collections.reverse(ps);
-        var ids=ps.stream().map(ParadaPublica::getId).collect(java.util.stream.Collectors.toSet());
-        var membros=new HashMap<Long,List<PassageiroRotaDTO>>();var excepcionais=new ArrayList<PontoColetaPrivadaDTO>();
-        for(var e:embarques.findByRotaIdAndDataOperacaoAndSentidoOrderByIdAsc(r.getId(),data,sentido)){
-            if(e.getStatus()!=StatusEmbarque.APROVADO||e.getVinculoId()==null||!"APROVADO".equals(vinculos.statusAtual(e.getVinculoId())))continue;
-            var a=new PassageiroRotaDTO(e.getAluno().getId(),e.getAluno().getNome(),e.getLatitude(),e.getLongitude());
-            if(e.getParada()!=null){
-                if(!ids.contains(e.getParada().getId()))throw conflito("Parada aprovada não está ativa nesta rota.");
-                membros.computeIfAbsent(e.getParada().getId(),k->new ArrayList<>()).add(a);
-            }else{
-                pontoPublicoValido(e.getLatitude(),e.getLongitude());
-                excepcionais.add(new PontoColetaPrivadaDTO("EXCEPCIONAL",null,e.getNomePonto(),e.getLatitude(),e.getLongitude(),List.of(a)));
-            }
-        }
-        var pontos=new ArrayList<PontoColetaPrivadaDTO>();
-        pontos.add(new PontoColetaPrivadaDTO("ORIGEM",null,volta?r.getDestinoNome():r.getOrigemNome(),volta?r.getDestinoLatitude():r.getOrigemLatitude(),volta?r.getDestinoLongitude():r.getOrigemLongitude(),List.of()));
-        for(var p:ps)pontos.add(new PontoColetaPrivadaDTO("PARADA",p.getId(),p.getNome(),p.getLatitude(),p.getLongitude(),List.copyOf(membros.getOrDefault(p.getId(),List.of()))));
-        pontos.addAll(excepcionais);
-        pontos.add(new PontoColetaPrivadaDTO("DESTINO",null,volta?r.getOrigemNome():r.getDestinoNome(),volta?r.getOrigemLatitude():r.getDestinoLatitude(),volta?r.getOrigemLongitude():r.getDestinoLongitude(),List.of()));
-        pontos.forEach(p->pontoPublicoValido(p.latitude(),p.longitude()));
-        // Mesma política da prévia otimizada: FIXA mantém a sequência obrigatória.
-        if(r.getModo()==ModoRota.FIXA)return List.copyOf(pontos);
-        var entrada=new ArrayList<PontoPublicoDTO>();for(int n=0;n<pontos.size();n++){var p=pontos.get(n);entrada.add(new PontoPublicoDTO((long)n,p.nome(),p.latitude(),p.longitude()));}
-        return OtimizadorParadas.ordenar(entrada).stream().map(p->pontos.get(Math.toIntExact(p.paradaId()))).toList();
     }
 
     @Transactional(readOnly=true) public List<PontoColetaPrivadaDTO> roteiroViagem(Long ref,String uid){
@@ -222,7 +223,7 @@ public class OperacaoService {
     }
     @Transactional public void prepararLegada(TipoOperacao tipo,Long id,String uid){
         var u=usuario(uid);if(!"MOTORISTA".equals(u.getTipo()))throw new AccessDeniedException("Somente motorista.");
-        if(tipo==TipoOperacao.VIAGEM){var v=viagens.findById(id).orElseThrow(this::naoEncontrado);if(!v.getTurma().getMotorista().getId().equals(u.getId()))throw new AccessDeniedException("Viagem alheia.");turmas.lockById(v.getTurma().getId()).orElseThrow(this::naoEncontrado);em.refresh(v);if(!"EM_ANDAMENTO".equals(v.getStatus()))throw conflito("Viagem encerrada.");prepararViagem(v);}
+        if(tipo==TipoOperacao.VIAGEM){var v=viagens.findById(id).orElseThrow(this::naoEncontrado);if(!v.getTurma().getMotorista().getId().equals(u.getId()))throw new AccessDeniedException("Viagem alheia.");turmas.lockById(v.getTurma().getId()).orElseThrow(this::naoEncontrado);em.refresh(v);if(!"EM_ANDAMENTO".equals(v.getStatus()))throw conflito("Viagem encerrada.");prepararViagem(v, null, true);}
         else{var x=execucoes.findById(id).orElseThrow(this::naoEncontrado);if(!x.getExcursao().getOrganizador().getId().equals(u.getId()))throw new AccessDeniedException("Excursão alheia.");excursoes.lockById(x.getExcursao().getId()).orElseThrow(this::naoEncontrado);em.refresh(x);if(x.getEstado()!=EstadoExecucaoExcursao.EM_ANDAMENTO)throw conflito("Execução encerrada.");prepararExcursao(x);}
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public OperacaoDTO painel(TipoOperacao tipo,Long ref,String uid){

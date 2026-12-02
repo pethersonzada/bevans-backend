@@ -24,6 +24,7 @@ class OperacaoIntegrationTest {
     }
     @TestConfiguration static class Tempo {@Bean @Primary Clock testeClock(){return new Relogio();}}
     @org.junit.jupiter.api.BeforeEach void reiniciarRelogio(){((Relogio)clock).agora=((Relogio)clock).inicial;}
+    @org.springframework.boot.test.mock.mockito.SpyBean MatrizViariaMapbox matrizViaria;
     @Autowired OperacaoService service;@Autowired ViagemService viagens;@Autowired ViagemRepository viagemRepo;
     @Autowired UsuarioRepository usuarios;@Autowired TurmaRepository turmas;@Autowired AlunoTurmaRepository vinculos;
     @Autowired EnderecoRepository enderecos;@Autowired PresencaRepository presencas;@Autowired Clock clock;
@@ -105,6 +106,47 @@ class OperacaoIntegrationTest {
         assertThrows(AccessDeniedException.class,()->service.roteiroViagem(primeira,c.aluno().getFirebaseUid()));
         viagens.encerrarRota(c.turma().getId());Long segunda=iniciar(c,"IDA");assertNotEquals(primeira,segunda);
         assertEquals(-8.16,service.roteiroViagem(segunda,uid).get(1).latitude());assertEquals(-8.1,service.roteiroViagem(primeira,uid).get(1).latitude());
+    }
+
+    @Test void matrizDirecionalConsistenteEntrePreviaPrivadaESnapshot() {
+        var c = cenario();
+        var segundo = passageiroAdicional(c, -8.15);
+        var naPartida = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doAnswer(invocacao -> {
+            if (naPartida.get()) {
+                assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            }
+            return new long[][]{{0, 20, 1, 40}, {30, 0, 20, 1}, {30, 1, 0, 20}, {20, 10, 10, 0}};
+        }).when(matrizViaria).calcular(org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        var uid = c.dono().getFirebaseUid();
+        var prevista = coletas.planejar(c.turma().getId(), "IDA", uid, true);
+        assertEquals(List.of(segundo.getId(), c.aluno().getId()), prevista.stream()
+                .flatMap(p -> p.passageiros().stream()).map(PassageiroRotaDTO::getId).toList());
+        naPartida.set(true);
+        var oficial = service.roteiroViagem(iniciar(c, "IDA"), uid);
+        assertEquals(prevista.stream().map(PontoColetaPrivadaDTO::latitude).toList(),
+                oficial.stream().map(PontoColetaPrivadaDTO::latitude).toList());
+    }
+
+    @Test void partidaRejeitaMudancaDePontoDuranteAConsultaViaria() {
+        var c = cenario();
+        passageiroAdicional(c, -8.15);
+        org.mockito.Mockito.doReturn(true).when(matrizViaria).habilitada();
+        org.mockito.Mockito.doAnswer(invocacao -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            var p = presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(), c.turma().getId(), LocalDate.now(clock))
+                    .orElseThrow();
+            p.getEnderecoIda().setLatitude(-8.19);
+            enderecos.saveAndFlush(p.getEnderecoIda());
+            return new long[][]{{0, 20, 1, 40}, {30, 0, 20, 1}, {30, 1, 0, 20}, {20, 10, 10, 0}};
+        }).when(matrizViaria).calcular(org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.any(double[].class),
+                org.mockito.ArgumentMatchers.eq(OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA));
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> iniciar(c, "IDA")).getStatusCode().value());
+        assertFalse(viagens.rotaAtiva(c.turma().getId()));
     }
 
     @Test void privadaIdaEVoltaPreservamDestinoAposTodosEmbarcarem(){

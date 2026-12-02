@@ -24,7 +24,35 @@ public class ExecucaoExcursaoService {
         administracao.consultar(id,uid);var e=excursoes.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Excursão não encontrada."));
         em.refresh(e,LockModeType.PESSIMISTIC_WRITE);return e;
     }
-    @Transactional public ExecucaoExcursaoDTO iniciar(Long id,String uid,String sentido,boolean otimizar){
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ExecucaoExcursaoService> transacional;
+    @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
+
+    record Plano(List<PontoRoteiroExcursaoDTO> entrada, List<PontoRoteiroExcursaoDTO> ordem) {}
+
+    public ExecucaoExcursaoDTO iniciar(Long id, String uid, String sentido, boolean otimizar) {
+        Plano plano = null;
+        if (otimizar && planejamento.usaMatriz()) {
+            var excursao = administracao.consultar(id, uid);
+            if (!"IDA".equals(sentido) && !"VOLTA".equals(sentido))
+                throw new IllegalArgumentException("Informe IDA ou VOLTA.");
+            var execucoesConhecidas = execucoes.findByExcursaoIdOrderByIdAsc(id);
+            boolean elegivel = excursao.estado() == EstadoExcursao.PUBLICADA
+                    && execucoesConhecidas.stream().noneMatch(x -> sentido.equals(x.getSentido())
+                            || x.getEstado() == EstadoExecucaoExcursao.EM_ANDAMENTO)
+                    && ("IDA".equals(sentido) || execucoesConhecidas.stream().anyMatch(
+                            x -> "IDA".equals(x.getSentido()) && x.getEstado() == EstadoExecucaoExcursao.FINALIZADA));
+            if (elegivel) {
+                var entrada = roteiros.paraInicio(id, uid, sentido, false);
+                if (entrada.isEmpty() || !"ORIGEM".equals(entrada.getFirst().tipo()))
+                    throw new IllegalArgumentException("Configure origem operacional antes de otimizar.");
+                plano = new Plano(entrada, roteiros.ordenar(entrada, true));
+            }
+        }
+        return transacional.getObject().iniciarComPlano(id, uid, sentido, otimizar, plano);
+    }
+
+    @Transactional
+    public ExecucaoExcursaoDTO iniciarComPlano(Long id, String uid, String sentido, boolean otimizar, Plano plano) {
         var e=lock(id,uid);
         if(!"IDA".equals(sentido)&&!"VOLTA".equals(sentido))throw new IllegalArgumentException("Informe IDA ou VOLTA.");
         var existente=execucoes.findByExcursaoIdAndSentido(id,sentido).orElse(null);
@@ -34,7 +62,12 @@ public class ExecucaoExcursaoService {
         if("VOLTA".equals(sentido)&&execucoes.findByExcursaoIdAndSentido(id,"IDA").filter(x->x.getEstado()==EstadoExecucaoExcursao.FINALIZADA).isEmpty())throw new com.bevans.exception.ConflitoOperacionalException("IDA_NAO_FINALIZADA","Finalize a ida antes de iniciar a volta.");
         // Horários são previstos, sem prazo máximo de atraso. A partida tardia é
         // permitida enquanto PUBLICADA, respeitando unicidade e IDA antes da VOLTA.
-        var pontos=roteiros.paraInicio(id,uid,sentido,otimizar);String snapshot;
+        var pontos = roteiros.paraInicio(id, uid, sentido, otimizar && plano == null);
+        if (plano != null) {
+            if (!plano.entrada().equals(pontos)) throw conflito("Os pontos da excursão mudaram. Revise o roteiro.");
+            pontos = plano.ordem();
+        }
+        String snapshot;
         try{snapshot=json.writeValueAsString(pontos);}catch(Exception ex){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Não foi possível registrar o roteiro.");}
         var x=new ExecucaoExcursao();x.criar(e,sentido,snapshot,clock.instant());execucoes.saveAndFlush(x);
         if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Excursao("INICIADA",x.getId()));return dto(x);

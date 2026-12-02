@@ -108,10 +108,14 @@ class GeoapifyGeocodificacao implements ProvedorGeocodificacao {
             String tipo = item.path("result_type").asText();
             var rank = item.path("rank");
             String match = rank.path("match_type").asText();
-            double confiancaPredio = rank.path("confidence_building_level").asDouble(0);
+            var nivelPredio = rank.path("confidence_building_level");
+            double confiancaPredio = nivelPredio.asDouble(0);
+            // Alguns resultados documentados retornam apenas confiança geral.
+            boolean posicaoConfiavel = nivelPredio.isMissingNode()
+                    ? "full_match".equals(match) && rank.path("confidence").asDouble(0) == 1
+                    : confiancaPredio >= 0.8 && confiancaPredio <= 1;
             boolean exato = "building".equals(tipo) && !rua.isEmpty() && !cidade.isEmpty() && !numero.isEmpty()
-                    && ("full_match".equals(match) || "match_by_building".equals(match))
-                    && confiancaPredio >= 0.8 && confiancaPredio <= 1;
+                    && ("full_match".equals(match) || "match_by_building".equals(match)) && posicaoConfiavel;
             if (base != null && (!exato || !igual(base.rua(), rua) || !igual(base.numero(), numero)
                     || !igual(base.cidade(), cidade))) continue;
             resultados.putIfAbsent(id, new GeocodingService.Resultado(id, nome, lat.asDouble(), lon.asDouble(),

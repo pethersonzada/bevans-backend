@@ -24,14 +24,13 @@ class TurmaServiceSegurancaTest {
     @Mock UsuarioRepository usuarios;
     @Mock AlunoTurmaRepository vinculos;
     @Mock ViagemRepository viagens;
-    @Mock GeocodingService geocoding;
     @Mock jakarta.persistence.EntityManager entityManager;
 
     TurmaService service;
 
     @BeforeEach
     void configurar() {
-        service = new TurmaService(turmas, usuarios, vinculos, viagens, geocoding, entityManager);
+        service = new TurmaService(turmas, usuarios, vinculos, viagens, entityManager);
     }
 
     private void prepararConvite(Usuario usuario) {

@@ -52,6 +52,203 @@ public class OperacaoService {
                 OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private OrdemRoteiroRepository ordens;
+    private static final Set<String> EXTREMOS = Set.of("ORIGEM", "DESTINO");
+    private static final ObjectMapper JSON_ORDEM = new ObjectMapper();
+
+    private String escopo(Long turma, String sentido, Long publica) {
+        return turma + ":" + sentido + ":" + (publica == null ? "PRIVADA" : "PUBLICA:" + publica);
+    }
+    private String hojeOrdem() { return LocalDate.now(clock).toString(); }
+
+    private List<String> escolha(String chave) {
+        return ordens.findById(chave).map(o -> lerJson(o.getOrdemJson(), new TypeReference<List<String>>() {})).orElse(null);
+    }
+    private <T> T lerJson(String json, TypeReference<T> tipo) {
+        try { return JSON_ORDEM.readValue(json, tipo); }
+        catch (Exception ex) { throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Ordem operacional indisponível."); }
+    }
+    private String jsonOrdem(Object dados) {
+        try { return JSON_ORDEM.writeValueAsString(dados); }
+        catch (Exception ex) { throw conflito("Não foi possível registrar a ordem."); }
+    }
+    private void salvarEscolha(String escopo, List<String> ordem) {
+        ordens.save(new OrdemRoteiro(escopo, jsonOrdem(ordem)));
+    }
+    private void apagarEscolha(String escopo) {
+        ordens.findById(escopo).ifPresent(ordens::delete);
+    }
+    private void donoTurma(Turma turma, String uid) {
+        var u = usuario(uid);
+        if (!"MOTORISTA".equals(u.getTipo()) || !Objects.equals(u.getId(), turma.getMotorista().getId()))
+            throw new AccessDeniedException("Turma de outro motorista.");
+    }
+
+    private EntradaPlano entradaEditavel(Long turma, String sentido, Long publica) {
+        if (!"IDA".equals(sentido) && !"VOLTA".equals(sentido)) throw new IllegalArgumentException("Informe IDA ou VOLTA.");
+        var entrada = entradaPlano(turma, sentido, publica == null ? "PRIVADA" : "PUBLICA", publica);
+        if (entrada == null) throw conflito("A ordem cadastrada desta modalidade é fixa.");
+        return entrada;
+    }
+    private boolean podeEditarAtiva(Viagem v) {
+        if ("PRIVADA".equals(v.getModalidade())) return !coletas.usaParadas(v.getTurma().getId(), v.getSentido());
+        return "PUBLICA".equals(v.getModalidade()) && publicas.findById(v.getRotaPublicaId())
+                .filter(p -> p.getModo() == ModoRota.FLEXIVEL).isPresent();
+    }
+    @Transactional(readOnly=true)
+    public boolean ordemConfigurada(Long turma, String sentido, Long publica) {
+        String chave = escopo(turma, sentido, publica);
+        return ordens.existsById(chave + ":" + hojeOrdem()) ||
+                (ordens.existsById(chave + ":PREFERIDA") && !ordens.existsById(chave + ":AUTOMATICA"));
+    }
+    private List<PontoColetaPrivadaDTO> ordemConfigurada(Viagem v, List<PontoColetaPrivadaDTO> pontos) {
+        return aplicarOrdemConfigurada(v.getTurma().getId(), v.getSentido(), v.getRotaPublicaId(),
+                v.getIniciadaEm().atZone(clock.getZone()).toLocalDate(), pontos);
+    }
+    List<PontoColetaPrivadaDTO> aplicarOrdemConfigurada(Long turma, String sentido, Long publica, LocalDate data,
+            List<PontoColetaPrivadaDTO> pontos) {
+        String chave = escopo(turma, sentido, publica), dia = data.toString();
+        var manual = escolha(chave + ":" + dia);
+        if (manual != null) return SequenciaOperacional.aplicar(pontos, manual, EXTREMOS);
+        var preferida = escolha(chave + ":PREFERIDA");
+        return preferida == null || ordens.existsById(chave + ":AUTOMATICA") ? null : SequenciaOperacional.preferida(pontos, preferida);
+    }
+
+    private String tokenPrevia(String escopo, List<PontoColetaPrivadaDTO> pontos, List<String> manual, List<String> preferida) {
+        return SequenciaOperacional.versao(escopo + "|" + hojeOrdem() + "|" + jsonOrdem(pontos) + jsonOrdem(manual) +
+                jsonOrdem(preferida) + ordens.existsById(escopo + ":AUTOMATICA"));
+    }
+    private List<OrdemRoteiroDTO.Item> itens(List<PontoColetaPrivadaDTO> pontos, Set<String> fixas, List<RegistroOperacional> registros) {
+        var porAluno = new HashMap<Long, EstadoOperacional>();
+        registros.forEach(r -> porAluno.put(r.aluno.getId(), r.estado));
+        return pontos.stream().map(p -> {
+            String id = SequenciaOperacional.chave(p);
+            var estados = p.passageiros().stream().map(a -> porAluno.get(a.getId())).filter(Objects::nonNull).distinct().toList();
+            String estado = estados.size() > 1 ? "MISTO" : estados.isEmpty() ? "PREVISTA" : estados.getFirst().name();
+            String identificacao = p.passageiros().size() == 1 ? p.passageiros().getFirst().getNome() : p.tipo().equals("PARADA") ? "Parada compartilhada" : p.nome();
+            return new OrdemRoteiroDTO.Item(id, p.nome(), identificacao, estado, !fixas.contains(id));
+        }).toList();
+    }
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public OrdemRoteiroDTO previaOrdem(Long turmaId, String sentido, Long publica, String uid) {
+        donoTurma(turmas.findById(turmaId).orElseThrow(this::naoEncontrado), uid);
+        var entrada = entradaEditavel(turmaId, sentido, publica);
+        var pontos = entrada.pontos();
+        String chave = escopo(turmaId, sentido, publica);
+        var manual = escolha(chave + ":" + hojeOrdem());
+        var preferida = escolha(chave + ":PREFERIDA");
+        // A sugestão local tem custo limitado e nunca repete uma chamada comercial do editor.
+        var sugerida = planejamento.planejar(pontos, entrada.modalidade(), false).aplicar(pontos);
+        var efetiva = manual != null ? SequenciaOperacional.aplicar(pontos, manual, EXTREMOS) :
+                preferida != null && !ordens.existsById(chave + ":AUTOMATICA") ? SequenciaOperacional.preferida(pontos, preferida) : sugerida;
+        return new OrdemRoteiroDTO(tokenPrevia(chave, pontos, manual, preferida), manual != null ? "MANUAL" :
+                efetiva != sugerida ? "PREFERIDA" : "SUGERIDA_LOCAL", false, preferida != null, itens(efetiva, EXTREMOS, List.of()),
+                SequenciaOperacional.chaves(sugerida));
+    }
+    @Transactional
+    public void salvarPreviaOrdem(Long turmaId, String sentido, Long publica, String uid, OrdemRoteiroDTO.Pedido pedido) {
+        var turma = turmas.lockById(turmaId).orElseThrow(this::naoEncontrado);
+        donoTurma(turma, uid);
+        var entrada = entradaEditavel(turmaId, sentido, publica);
+        String chave = escopo(turmaId, sentido, publica), dia = chave + ":" + hojeOrdem(), favorita = chave + ":PREFERIDA";
+        var manual = escolha(dia); var preferida = escolha(favorita);
+        exigirVersao(pedido, tokenPrevia(chave, entrada.pontos(), manual, preferida));
+        String automatica = chave + ":AUTOMATICA";
+        ordens.limparRascunhos(chave + ":", dia, favorita, automatica);
+        if ("AUTOMATICA".equals(pedido.acao())) {
+            apagarEscolha(dia);
+            if (preferida != null) salvarEscolha(automatica, List.of());
+        } else if ("USAR_PREFERIDA".equals(pedido.acao())) {
+            if (preferida == null) throw conflito("Ainda não há rota preferida neste sentido.");
+            apagarEscolha(dia); apagarEscolha(automatica);
+        } else {
+            exigirAcaoSalvar(pedido);
+            SequenciaOperacional.aplicar(entrada.pontos(), pedido.chaves(), EXTREMOS);
+            salvarEscolha(dia, pedido.chaves());
+            if ("PREFERIDA".equals(pedido.acao())) {
+                salvarEscolha(favorita, pedido.chaves());
+                apagarEscolha(automatica);
+            }
+        }
+    }
+    private void exigirVersao(OrdemRoteiroDTO.Pedido pedido, String versao) {
+        if (pedido == null || !versao.equals(pedido.versao())) throw conflito("O roteiro ou os embarques mudaram. Atualize antes de editar.");
+    }
+    private void exigirAcaoSalvar(OrdemRoteiroDTO.Pedido pedido) {
+        if (!"SALVAR".equals(pedido.acao()) && !"PREFERIDA".equals(pedido.acao()))
+            throw new IllegalArgumentException("Ação de ordem inválida.");
+    }
+
+    private Set<String> fixasAtivas(OperacaoViagem o, List<PontoColetaPrivadaDTO> pontos, List<RegistroOperacional> rs) {
+        var estados = new HashMap<Long,EstadoOperacional>();
+        rs.forEach(r -> estados.put(r.aluno.getId(), r.estado));
+        Set<String> fixas = new HashSet<>(EXTREMOS);
+        boolean voltaPrivada = "PRIVADA".equals(o.viagem.getModalidade()) && "VOLTA".equals(o.sentido);
+        int ultimaResolvida = -1;
+        for (int i = 1; i < pontos.size()-1; i++) {
+            var p = pontos.get(i);
+            boolean elegivel = !p.passageiros().isEmpty() && p.passageiros().stream().allMatch(a ->
+                    estados.get(a.getId()) == EstadoOperacional.AGUARDANDO ||
+                    (voltaPrivada && estados.get(a.getId()) == EstadoOperacional.EMBARCADO));
+            if (!elegivel) {
+                fixas.add(SequenciaOperacional.chave(p));
+                ultimaResolvida = i;
+            }
+        }
+        // Não atravessa visita já resolvida. Protege também pontos vazios e mistos.
+        for (int i = 1; i <= ultimaResolvida; i++) fixas.add(SequenciaOperacional.chave(pontos.get(i)));
+        return fixas;
+    }
+    private boolean emMovimento(OperacaoViagem o, String uid) {
+        var fix = gpsViagem.consultar(o.referenciaId, uid);
+        return "ATUALIZADA".equals(fix.estado()) && fix.observadoEm() != null &&
+                !fix.observadoEm().isBefore(clock.instant().minusSeconds(8)) &&
+                fix.precisao() != null && fix.precisao() <= 35 && fix.velocidade() != null && fix.velocidade() >= 1.7;
+    }
+    private String tokenAtiva(OperacaoViagem o, List<RegistroOperacional> rs) {
+        return SequenciaOperacional.versao(o.id + ":" + o.getOrdemRevisao() + ":" +
+                rs.stream().map(r -> r.id + "/" + r.versao + "/" + r.estado).toList());
+    }
+    private void validarAtivaEditavel(OperacaoViagem o) {
+        if (!ativa(o)) throw conflito("Viagem encerrada.");
+        if (!podeEditarAtiva(o.viagem)) throw conflito("A ordem cadastrada desta modalidade é fixa.");
+    }
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public OrdemRoteiroDTO ordemAtiva(Long ref, String uid) {
+        var o = buscar(TipoOperacao.VIAGEM, ref); dono(o, uid); validarAtivaEditavel(o);
+        var pontos = lerRoteiro(o.getRoteiroEfetivo());
+        var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        var fixas = fixasAtivas(o, pontos, rs);
+        var original = SequenciaOperacional.chaves(lerRoteiro(o.getRoteiroJson()));
+        var livres = original.stream().filter(p -> !fixas.contains(p)).iterator();
+        var sugerida = SequenciaOperacional.chaves(pontos).stream().map(p -> fixas.contains(p) ? p : livres.next()).toList();
+        return new OrdemRoteiroDTO(tokenAtiva(o, rs), o.getOrdemRevisao() == 0 ? "VIGENTE" : "MANUAL",
+                emMovimento(o, uid), false, itens(pontos, fixas, rs), sugerida);
+    }
+    @Transactional
+    public void salvarOrdemAtiva(Long ref, String uid, OrdemRoteiroDTO.Pedido pedido) {
+        var o = buscar(TipoOperacao.VIAGEM, ref); dono(o, uid);
+        lock(o); em.refresh(o); validarAtivaEditavel(o);
+        if (emMovimento(o, uid)) throw conflito("Pare o veículo antes de editar a ordem.");
+        var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        exigirVersao(pedido, tokenAtiva(o, rs)); exigirAcaoSalvar(pedido);
+        var pontos = lerRoteiro(o.getRoteiroEfetivo());
+        var nova = SequenciaOperacional.aplicar(pontos, pedido.chaves(), fixasAtivas(o, pontos, rs));
+        if (!SequenciaOperacional.chaves(pontos).equals(pedido.chaves())) {
+            o.revisarOrdem(jsonOrdem(nova));
+            var indice = new HashMap<Long,Integer>();
+            for (int i = 0; i < nova.size(); i++) {
+                for (var a : nova.get(i).passageiros()) indice.put(a.getId(), i);
+            }
+            for (var r : rs) r.ordem = indice.get(r.aluno.getId());
+        }
+        if ("PREFERIDA".equals(pedido.acao())) {
+            String chave = escopo(o.viagem.getTurma().getId(), o.sentido, o.viagem.getRotaPublicaId());
+            salvarEscolha(chave + ":PREFERIDA", pedido.chaves());
+            apagarEscolha(chave + ":AUTOMATICA");
+        }
+    }
+
     private static final double RAIO_CHEGADA_METROS=200;
     private void validarIdaPrivada(OperacaoViagem o){
         if(!"PRIVADA".equals(o.viagem.getModalidade())||!"IDA".equals(o.sentido))
@@ -177,16 +374,23 @@ public class OperacaoService {
             rota = roteiroPublico.pontos(publica, data, v.getSentido(), true);
             if (plano != null && publica.getModo() != ModoRota.FLEXIVEL)
                 throw conflito("O modo da rota mudou durante o planejamento.");
-            if (plano == null && !legada && publica.getModo() == ModoRota.FLEXIVEL && planejamento.usaMatriz())
-                throw conflito("O modo da rota mudou durante o planejamento.");
-            if (plano != null) rota = plano.aplicar(rota);
-            else if (publica.getModo() == ModoRota.FLEXIVEL)
-                rota = planejamento.planejar(rota, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, false).aplicar(rota);
+            if (publica.getModo() == ModoRota.FLEXIVEL) {
+                var manual = legada ? null : ordemConfigurada(v, rota);
+                if (manual != null) rota = manual;
+                else if (plano != null) rota = plano.aplicar(rota);
+                else if (!legada && planejamento.usaMatriz()) throw conflito("Revise o planejamento antes de iniciar.");
+                else rota = planejamento.planejar(rota, OrcamentoMatrizViaria.Modalidade.PUBLICA_FLEXIVEL, false).aplicar(rota);
+            }
         }else{
-            if (plano == null && !legada && planejamento.usaMatriz() && !coletas.usaParadas(v.getTurma().getId(), v.getSentido()))
-                throw conflito("O modo da coleta mudou durante o planejamento.");
-            rota=coletas.roteiroPartida(v.getTurma().getId(),v.getSentido(),plano == null);
-            if (plano != null) rota = plano.aplicar(rota);
+            boolean flexivel = !coletas.usaParadas(v.getTurma().getId(), v.getSentido());
+            rota=coletas.roteiroPartida(v.getTurma().getId(),v.getSentido(),false);
+            if (flexivel) {
+                var manual = legada ? null : ordemConfigurada(v, rota);
+                if (manual != null) rota = manual;
+                else if (plano != null) rota = plano.aplicar(rota);
+                else if (!legada && planejamento.usaMatriz()) throw conflito("Revise o planejamento antes de iniciar.");
+                else rota = planejamento.planejar(rota, OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA, false).aplicar(rota);
+            } else if (plano != null) throw conflito("O modo da coleta mudou durante o planejamento.");
             var esperados=presencas.findByDataAndTurmaId(data,v.getTurma().getId()).stream().filter(p->PresencasEsperadas.inclui(p.getStatus(),v.getSentido())).map(p->p.getUsuario().getId()).collect(java.util.stream.Collectors.toSet());
             var presentes=rota.stream().flatMap(p->p.passageiros().stream()).map(PassageiroRotaDTO::getId).collect(java.util.stream.Collectors.toSet());
             if(!presentes.equals(esperados))throw conflito("Há passageiros sem ponto confirmado; revise o planejamento.");
@@ -205,9 +409,12 @@ public class OperacaoService {
 
     @Transactional(readOnly=true) public List<PontoColetaPrivadaDTO> roteiroViagem(Long ref,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
-        if(o.getRoteiroJson()==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"Esta operação antiga não possui roteiro completo salvo. Não é seguro reconstruí-lo com dados atuais.");
+        return lerRoteiro(o.getRoteiroEfetivo());
+    }
+    private List<PontoColetaPrivadaDTO> lerRoteiro(String json) {
+        if(json==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"Esta operação antiga não possui roteiro completo salvo. Não é seguro reconstruí-lo com dados atuais.");
         try{
-            List<PontoColetaPrivadaDTO> pontos=new ObjectMapper().readValue(o.getRoteiroJson(),new TypeReference<List<PontoColetaPrivadaDTO>>(){});
+            List<PontoColetaPrivadaDTO> pontos=new ObjectMapper().readValue(json,new TypeReference<List<PontoColetaPrivadaDTO>>(){});
             if(pontos==null||pontos.size()<2)throw new IllegalArgumentException();return List.copyOf(pontos);
         }catch(Exception ex){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Roteiro operacional salvo indisponível.");}
     }
@@ -228,7 +435,7 @@ public class OperacaoService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public OperacaoDTO painel(TipoOperacao tipo,Long ref,String uid){
         var o=buscar(tipo,ref);dono(o,uid);var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);long a=rs.stream().filter(r->r.estado==EstadoOperacional.AGUARDANDO).count(),b=rs.stream().filter(r->r.estado==EstadoOperacional.EMBARCADO).count(),n=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU).count(),d=rs.stream().filter(r->r.estado==EstadoOperacional.DESEMBARCADO).count();
-        return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade());
+        return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade(),o.getOrdemRevisao());
     }
     private RegistroOperacional proprio(OperacaoViagem o,String uid){
         var u=usuario(uid);if(o.tipo!=TipoOperacao.VIAGEM||!"PASSAGEIRO".equals(u.getTipo())||!vinculos.existsByTurmaIdAndAlunoIdAndStatus(o.viagem.getTurma().getId(),u.getId(),"APROVADO"))throw new AccessDeniedException("Passageiro não autorizado.");

@@ -2,8 +2,11 @@ package com.bevans.dto;
 import com.bevans.model.*;
 import java.time.Instant;
 import java.util.List;
-public record OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade){
-    public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros){this(id,tipo,referenciaId,sentido,contadores,registros,null);}
+public record OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade,long ordemRevisao){
+    public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros){this(id,tipo,referenciaId,sentido,contadores,registros,null,0);}
+    public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade){
+        this(id,tipo,referenciaId,sentido,contadores,registros,modalidade,0);
+    }
     public record Contadores(long esperados,long aguardando,long naVan,long naoEmbarcaram,long desembarcados){}
     public record Registro(Long id,Long alunoId,Long inscricaoId,String nome,EstadoOperacional estado,long versao,String autor,String origem,Instant atualizadoEm,Long paradaId,int ordem){@Override public String toString(){return "Registro[dados privados]";}}
     @io.swagger.v3.oas.annotations.media.Schema(name="EventoOperacional")

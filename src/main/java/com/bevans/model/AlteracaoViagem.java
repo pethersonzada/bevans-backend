@@ -14,6 +14,7 @@ public class AlteracaoViagem {
     @Column(nullable=false,length=500) public String enderecoNome;
     @Column(nullable=false) public double latitude;
     @Column(nullable=false) public double longitude;
+    @Column(nullable=false) public boolean cancelamento=false;
     @Column(nullable=false,length=12) public String estado="PENDENTE";
     @Column(nullable=false) public Instant criadaEm;
     public Instant decididaEm;

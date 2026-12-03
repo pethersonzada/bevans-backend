@@ -17,5 +17,6 @@ public class RegistroOperacional {
     @Column(length=80) public String autor;
     @Column(length=20) public String origem;
     public Instant atualizadoEm;
+    @Column(nullable=false) public boolean revogado=false;
     @Version public long versao;
 }

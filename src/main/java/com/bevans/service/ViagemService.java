@@ -63,7 +63,7 @@ public class ViagemService {
         if (operacoes.getObject().ordemConfigurada(turma, sentido, publicacao)) return null;
         // A consulta fecha a transação de leitura antes de chamar o provedor.
         var entrada = operacoes.getObject().entradaPlano(turma, sentido, modalidade, publicacao);
-        return entrada == null ? null : planejamento.planejar(entrada.pontos(), entrada.modalidade(), true);
+        return entrada == null ? null : planejamento.planejar(entrada.pontos(), entrada.modalidade(), true, "VOLTA".equals(sentido));
     }
 
     private void validarInicio(String sentido, String modalidade, Long rotaPublicaId) {

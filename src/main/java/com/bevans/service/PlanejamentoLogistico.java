@@ -23,6 +23,7 @@ public class PlanejamentoLogistico {
     private static final Logger log = LoggerFactory.getLogger(PlanejamentoLogistico.class);
     private final MatrizViariaMapbox matriz;
     private final int limiteMs;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private RefinamentoVolta refinamento;
     private static final int LIMITE_PROPOSTAS = 64;
     private static final int LIMITE_EM_CURSO = 4;
     private static final long VALIDADE_PROPOSTA = Duration.ofMinutes(5).toNanos();
@@ -65,22 +66,30 @@ public class PlanejamentoLogistico {
     public boolean usaMatriz() { return matriz.habilitada(); }
 
     public Plano planejar(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade, boolean viario) {
+        return planejar(pontos, modalidade, viario, false);
+    }
+
+    public Plano planejar(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade, boolean viario, boolean volta) {
         var entrada = chaves(pontos);
         double[] lat = pontos.stream().mapToDouble(PontoColetaPrivadaDTO::latitude).toArray();
         double[] lon = pontos.stream().mapToDouble(PontoColetaPrivadaDTO::longitude).toArray();
         boolean usaMatrix = viario && usaMatriz();
         var fonte = lat.length < 4 ? Fonte.ORDEM_UNICA : usaMatrix ? Fonte.VIARIA : Fonte.APROXIMADA;
         var ids = entrada.stream().map(p -> p.tipo() + ":" + p.parada() + ":" + p.passageiros()).toList();
-        return new Plano(entrada, ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids), fonte);
+        return new Plano(entrada, ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids, volta), fonte);
     }
 
     Plano sugerir(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade) {
+        return sugerir(pontos, modalidade, false);
+    }
+
+    Plano sugerir(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade, boolean volta) {
         try {
-            return planejar(pontos, modalidade, true);
+            return planejar(pontos, modalidade, true, volta);
         } catch (ResponseStatusException ex) {
             if (ex.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE || !usaMatriz()) throw ex;
             log.debug("rota_custo modalidade={} fonte=HAVERSINE_DISTANCIA motivo=custo_viario_indisponivel", modalidade);
-            return planejar(pontos, modalidade, false);
+            return planejar(pontos, modalidade, false, volta);
         }
     }
 
@@ -90,6 +99,11 @@ public class PlanejamentoLogistico {
 
     int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
             List<String> identidades) {
+        return ordenar(lat, lon, origem, destino, modalidade, viario, identidades, false);
+    }
+
+    int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
+            List<String> identidades, boolean volta) {
         int n = lat.length;
         if (n < 4) {
             log.debug("rota_custo modalidade={} fonte=ORDEM_UNICA pontos={}", modalidade, n);
@@ -105,7 +119,10 @@ public class PlanejamentoLogistico {
         indices[0] = origem;
         indices[n - 1] = destino;
         for (int i = 0, pos = 1; i < n; i++) if (i != origem && i != destino) indices[pos++] = i;
+        boolean refinar = volta && modalidade == Modalidade.PRIVADA_PORTA_A_PORTA &&
+                refinamento != null && refinamento.habilitado() && n <= RefinamentoSequenciaVolta.LIMITE_PONTOS;
         var identidade = new StringBuilder(modalidade.name());
+        if (refinar) identidade.append(":REFINO_VOLTA");
         for (int i : indices) {
             identidade.append('|').append(lat[i]).append(',').append(lon[i]);
             if (i != origem && i != destino) identidade.append(':').append(identidades.get(i));
@@ -114,8 +131,10 @@ public class PlanejamentoLogistico {
         var ordem = propostaViaria(chave, () -> {
             var canonico = new int[n];
             for (int i = 0; i < n; i++) canonico[indices[i]] = i;
-            return Arrays.stream(resolver(matriz.calcular(lat, lon, modalidade), origem, destino, modalidade, Fonte.VIARIA))
-                    .map(i -> canonico[i]).toArray();
+            var custos = matriz.calcular(lat, lon, modalidade);
+            int[] base = resolver(custos, origem, destino, modalidade, Fonte.VIARIA);
+            int[] escolhida = refinar ? refinamento.refinar(lat, lon, custos, base) : base;
+            return Arrays.stream(escolhida).map(i -> canonico[i]).toArray();
         });
         return Arrays.stream(ordem).map(i -> indices[i]).toArray();
     }

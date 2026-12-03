@@ -33,6 +33,22 @@ public class OrcamentoMatrizViaria {
         this.alerta = (limite * percentual + 99) / 100;
     }
 
+    /** Contador separado: nesta chave, elementos representa requisições Directions. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 2)
+    public void reservarDirectionsVolta(int limiteMensal) {
+        if (limiteMensal < 1) throw new IllegalArgumentException("Orçamento Directions inválido.");
+        var mes = java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)).withDayOfMonth(1));
+        var totais = jdbc.queryForList("""
+                INSERT INTO consumo_matriz_viaria AS consumo (mes, modalidade, elementos)
+                VALUES (?, 'DIRECTIONS_VOLTA', 1)
+                ON CONFLICT (mes, modalidade) DO UPDATE SET elementos = consumo.elementos + 1
+                WHERE consumo.elementos < ?
+                RETURNING elementos
+                """, Long.class, mes, limiteMensal);
+        if (totais.isEmpty()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Orçamento mensal de refinamento atingido.");
+    }
+
     // A reserva precisa sobreviver a cancelamento, falha HTTP e rollback da viagem.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reservar(Modalidade modalidade, int elementos) {

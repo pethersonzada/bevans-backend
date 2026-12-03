@@ -95,6 +95,47 @@ class OperacaoIntegrationTest {
         assertFalse(service.minhaAlteracao(id,aluno).habilitada());
     }
 
+    @Test void revogarPresencaPreservaVoltaHistoricoEPermiteNovaInclusao(){
+        var c=cenario();var outro=passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");
+        String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        Long ida=p.getEnderecoIda().getId(),volta=p.getEnderecoVolta().getId();
+        var registro=service.minha(id,aluno);
+        assertTrue(service.minhaAlteracao(id,aluno).podeCancelarPresenca());
+        var pedido=service.solicitarCancelamentoPresenca(id,aluno);
+        assertTrue(pedido.cancelamento());assertEquals(pedido.id(),service.solicitarCancelamentoPresenca(id,aluno).id());
+        assertEquals(2,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-revogacao",-8.05,-35.05,clock.instant(),5.0,0.0));
+        assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true)));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true,true));
+        assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        assertEquals(3,service.roteiroViagem(id,dono).size());
+        assertEquals(outro.getId(),service.roteiroViagem(id,dono).get(1).passageiros().getFirst().getId());
+        assertTrue(registros.findById(registro.id()).orElseThrow().revogado);
+        assertEquals("APROVADA",service.minhaAlteracao(id,aluno).solicitacao().estado());
+        var salva=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        assertEquals("VOLTA",salva.getStatus());assertNull(salva.getEnderecoIda());assertEquals(volta,salva.getEnderecoVolta().getId());
+        var incluir=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(ida));
+        service.decidirAlteracao(id,incluir.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        assertEquals(registro.id(),service.minha(id,aluno).id());
+        assertEquals(2,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        var atual=service.minha(id,aluno);
+        service.alterarDono(TipoOperacao.VIAGEM,id,atual.id(),dono,estado(EstadoOperacional.EMBARCADO,atual.versao()));
+        assertThrows(ResponseStatusException.class,()->service.solicitarCancelamentoPresenca(id,aluno));
+    }
+
+    @Test void cancelamentoPendenteNaoRetiraPassageiroEEmbarqueBloqueiaAprovacao(){
+        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var pedido=service.solicitarCancelamentoPresenca(id,aluno);
+        var r=service.minha(id,aluno);
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),dono,estado(EstadoOperacional.EMBARCADO,r.versao()));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-revogacao",-8.05,-35.05,clock.instant(),5.0,0.0));
+        assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true,true)));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(false));
+        assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        assertEquals("RECUSADA",service.minhaAlteracao(id,aluno).solicitacao().estado());
+    }
+
     @Test void planejarVoltaDuranteIdaPreservaPresencaERoteiroAtivo(){
         var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
         var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();

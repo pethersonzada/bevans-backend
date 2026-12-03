@@ -505,7 +505,7 @@ public class OperacaoService {
         if(erro!=null)throw conflito(erro);
     }
     private AlteracaoViagemDTO.Item itemAlteracao(AlteracaoViagem a,boolean novo){
-        return new AlteracaoViagemDTO.Item(a.id,a.aluno.getNome(),a.enderecoId,a.enderecoNome,a.estado,a.criadaEm,novo);
+        return new AlteracaoViagemDTO.Item(a.id,a.aluno.getNome(),a.enderecoId,a.enderecoNome,a.estado,a.criadaEm,novo&&!a.cancelamento,a.cancelamento);
     }
     private String nomeEndereco(Endereco a){
         String s=java.util.stream.Stream.of(a.getApelido(),a.getRua(),a.getNumero(),a.getBairro())
@@ -535,7 +535,8 @@ public class OperacaoService {
                 if(a!=null)enderecoVolta=a.getId();
             }
         }
-        return new AlteracaoViagemDTO.Minha(erro==null,o.sentido,erro,ultimo==null?null:itemAlteracao(ultimo,r==null),volta,enderecoVolta);
+        return new AlteracaoViagemDTO.Minha(erro==null,o.sentido,erro,ultimo==null?null:itemAlteracao(ultimo,r==null),volta,enderecoVolta,
+            erro==null&&r!=null&&r.estado==EstadoOperacional.AGUARDANDO);
     }
     private boolean podePlanejarVolta(OperacaoViagem o){
         return alteracaoAtivaHabilitada&&ativa(o)&&"PRIVADA".equals(o.viagem.getModalidade())&&"IDA".equals(o.sentido)&&
@@ -570,7 +571,7 @@ public class OperacaoService {
         var a=enderecoAlteracao(pedido==null?null:pedido.enderecoId(),u.getId(),false);
         var anterior=alteracoes.findFirstByOperacaoIdAndAlunoIdOrderByIdDesc(o.id,u.getId()).orElse(null);
         if(anterior!=null&&"PENDENTE".equals(anterior.estado)){
-            if(Objects.equals(anterior.enderecoId,a.getId())&&anterior.latitude==a.getLatitude()&&anterior.longitude==a.getLongitude())
+            if(!anterior.cancelamento&&Objects.equals(anterior.enderecoId,a.getId())&&anterior.latitude==a.getLatitude()&&anterior.longitude==a.getLongitude())
                 return itemAlteracao(anterior,r==null);
             throw conflito("Cancele o pedido pendente antes de enviar outro.");
         }
@@ -579,6 +580,58 @@ public class OperacaoService {
         var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.enderecoId=a.getId();
         nova.enderecoNome=nomeEndereco(a);nova.latitude=a.getLatitude();nova.longitude=a.getLongitude();nova.criadaEm=clock.instant();
         return itemAlteracao(alteracoes.saveAndFlush(nova),r==null);
+    }
+    @Transactional
+    public AlteracaoViagemDTO.Item solicitarCancelamentoPresenca(Long ref,String uid){
+        var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
+        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        var r=rs.stream().filter(v->u.getId().equals(v.aluno.getId())).findFirst().orElse(null);
+        exigirCancelavel(o,r,rs);
+        var anterior=alteracoes.findFirstByOperacaoIdAndAlunoIdOrderByIdDesc(o.id,u.getId()).orElse(null);
+        if(anterior!=null&&"PENDENTE".equals(anterior.estado)){
+            if(anterior.cancelamento)return itemAlteracao(anterior,false);
+            throw conflito("Cancele o pedido pendente antes de enviar outro.");
+        }
+        if(alteracoes.countByOperacaoIdAndAlunoId(o.id,u.getId())>=5)throw conflito("Limite de alterações desta viagem atingido.");
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),o.viagem.getTurma().getId(),LocalDate.now(clock)).orElseThrow(()->conflito("Presença indisponível."));
+        if(!PresencasEsperadas.inclui(p.getStatus(),o.sentido))throw conflito("Não há presença confirmada neste sentido.");
+        var endereco="IDA".equals(o.sentido)?p.getEnderecoIda():p.getEnderecoVolta();
+        if(endereco==null)endereco=p.getEndereco();
+        if(endereco==null)throw conflito("Endereço da presença indisponível.");
+        var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.cancelamento=true;
+        nova.enderecoId=endereco.getId();nova.enderecoNome=nomeEndereco(endereco);
+        nova.latitude=r.latitude;nova.longitude=r.longitude;nova.criadaEm=clock.instant();
+        return itemAlteracao(alteracoes.saveAndFlush(nova),false);
+    }
+    private void exigirCancelavel(OperacaoViagem o,RegistroOperacional r,List<RegistroOperacional> rs){
+        if(r==null||r.estado!=EstadoOperacional.AGUARDANDO)throw conflito("Cancelamento disponível apenas antes do embarque.");
+        exigirAlteravel(o,r,rs);
+    }
+    private void revogarPresenca(OperacaoViagem o,AlteracaoViagem a,RegistroOperacional r,List<RegistroOperacional> rs,String uid){
+        exigirCancelavel(o,r,rs);
+        if(r.latitude!=a.latitude||r.longitude!=a.longitude)throw conflito("O ponto mudou desde o pedido. Solicite novamente.");
+        var pontos=new ArrayList<>(lerRoteiro(o.getRoteiroEfetivo()));
+        int ordem=r.ordem;
+        if(ordem<1||ordem>=pontos.size()-1||pontos.get(ordem).passageiros().size()!=1||
+                !a.aluno.getId().equals(pontos.get(ordem).passageiros().getFirst().getId()))
+            throw conflito("O roteiro mudou. Atualize o controle.");
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(a.aluno.getId(),o.viagem.getTurma().getId(),LocalDate.now(clock))
+                .orElseThrow(()->conflito("Presença indisponível."));
+        if(!PresencasEsperadas.inclui(p.getStatus(),o.sentido))throw conflito("A presença mudou. Atualize.");
+        boolean ida="IDA".equals(o.sentido);
+        String outro=ida?"VOLTA":"IDA";
+        boolean manter=PresencasEsperadas.inclui(p.getStatus(),outro);
+        var restante=ida?p.getEnderecoVolta():p.getEnderecoIda();
+        if(manter&&restante==null)restante=p.getEndereco();
+        if(ida){p.setEnderecoIda(null);p.setEnderecoVolta(manter?restante:null);}
+        else{p.setEnderecoVolta(null);p.setEnderecoIda(manter?restante:null);}
+        p.setStatus(manter?outro:"NAO_VOU");p.setEndereco(manter?restante:null);
+        pontos.remove(ordem);
+        r.revogado=true;r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
+        for(var outroRegistro:rs)if(outroRegistro.ordem>ordem)outroRegistro.ordem--;
+        o.revisarOrdem(jsonOrdem(pontos));
+        presencas.save(p);registros.flush();operacoes.flush();
     }
     @Transactional
     public void cancelarAlteracao(Long ref,Long id,String uid){
@@ -610,11 +663,19 @@ public class OperacaoService {
                 throw conflito("Passageiro não está mais vinculado à turma.");
             var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
             var r=rs.stream().filter(v->a.aluno.getId().equals(v.aluno.getId())).findFirst().orElse(null);
-            exigirAlteravel(o,r,rs);
+            if(a.cancelamento){
+                exigirCancelavel(o,r,rs);
+                if(!Boolean.TRUE.equals(decisao.confirmouAusencia()))throw conflito("Confirme que o passageiro não está na van.");
+            }else exigirAlteravel(o,r,rs);
             var fix=gpsViagem.consultar(ref,uid);
             if(!"ATUALIZADA".equals(fix.estado())||fix.observadoEm()==null||fix.observadoEm().isBefore(clock.instant().minusSeconds(12))||
                     fix.precisao()==null||fix.precisao()>35||fix.velocidade()==null||fix.velocidade()>0.5)
                 throw conflito("Pare a van e aguarde uma posição GPS recente antes de aprovar.");
+            if(a.cancelamento){
+                revogarPresenca(o,a,r,rs,uid);
+                a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+                return;
+            }
             var endereco=enderecoAlteracao(a.enderecoId,a.aluno.getId(),true);
             if(a.latitude!=endereco.getLatitude()||a.longitude!=endereco.getLongitude()||!a.enderecoNome.equals(nomeEndereco(endereco)))
                 throw conflito("O endereço mudou desde o pedido. Recuse e solicite um novo pedido.");
@@ -624,7 +685,13 @@ public class OperacaoService {
             if(r==null){
                 // Inserir no fim do sufixo preserva o ponto atual e todos os já atendidos.
                 int ordem=pontos.size()-1;pontos.add(ordem,ponto);
-                adicionar(o,a.aluno.getId(),null,novo.getNome(),null,ordem,a.latitude,a.longitude,new HashSet<>());
+                var arquivado=registros.findByOperacaoIdAndAlunoIdAndRevogadoTrue(o.id,a.aluno.getId()).orElse(null);
+                if(arquivado==null)adicionar(o,a.aluno.getId(),null,novo.getNome(),null,ordem,a.latitude,a.longitude,new HashSet<>());
+                else{
+                    arquivado.revogado=false;arquivado.ordem=ordem;arquivado.latitude=a.latitude;arquivado.longitude=a.longitude;
+                    arquivado.nome=novo.getNome();arquivado.estado=EstadoOperacional.AGUARDANDO;
+                    arquivado.autor="USUARIO:"+usuario(uid).getId();arquivado.origem="MOTORISTA";arquivado.atualizadoEm=clock.instant();
+                }
             }else{
                 int ordem=r.ordem;
                 if(ordem<1||ordem>=pontos.size()-1||pontos.get(ordem).passageiros().size()!=1||
@@ -713,7 +780,7 @@ public class OperacaoService {
     @Transactional public OperacaoDTO.Registro alterarMinha(Long ref,String uid,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.VIAGEM,ref);lock(o);var r=proprio(o,uid);return alterar(o,r,d,"USUARIO:"+r.aluno.getId(),"PASSAGEIRO",false);}
     @Transactional public OperacaoDTO.Registro alterarWeb(Long ref,String token,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.EXCURSAO,ref);lock(o);var r=web(o,token);return alterar(o,r,d,"INSCRICAO:"+r.inscricao.getId(),"WEB",false);}
     private OperacaoDTO.Registro alterar(OperacaoViagem o,RegistroOperacional r,OperacaoDTO.Alteracao d,String autor,String origem,boolean dono){
-        em.refresh(r);if(d==null||d.estado()==null)throw new IllegalArgumentException("Informe o estado.");boolean corrigir=Boolean.TRUE.equals(d.correcao());
+        em.refresh(r);if(r.revogado)throw conflito("Presença revogada.");if(d==null||d.estado()==null)throw new IllegalArgumentException("Informe o estado.");boolean corrigir=Boolean.TRUE.equals(d.correcao());
         if(corrigir&&!dono)throw new AccessDeniedException("Somente motorista corrige.");
         if(r.estado==d.estado())return dto(r);if(!ativa(o))throw conflito("Viagem encerrada.");
         if(d.versao()==null||d.versao()!=r.versao)throw conflito("Registro mudou; atualize a versão.");

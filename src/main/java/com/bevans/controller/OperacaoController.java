@@ -17,6 +17,9 @@ public class OperacaoController {
     @PostMapping("/VIAGEM/{ref}/minha/alteracao") public com.bevans.dto.AlteracaoViagemDTO.Item solicitarAlteracao(@PathVariable Long ref,@RequestBody com.bevans.dto.AlteracaoViagemDTO.Pedido pedido){
         return service.solicitarAlteracao(ref,access.uid(),pedido);
     }
+    @PostMapping("/VIAGEM/{ref}/minha/cancelar-presenca") public com.bevans.dto.AlteracaoViagemDTO.Item solicitarCancelamento(@PathVariable Long ref){
+        return service.solicitarCancelamentoPresenca(ref,access.uid());
+    }
     @PutMapping("/VIAGEM/{ref}/minha/planejar-volta") public ResponseEntity<Void> planejarVolta(@PathVariable Long ref,@RequestBody com.bevans.dto.AlteracaoViagemDTO.Pedido pedido){
         service.planejarVoltaDuranteIda(ref,access.uid(),pedido);return ResponseEntity.noContent().build();
     }

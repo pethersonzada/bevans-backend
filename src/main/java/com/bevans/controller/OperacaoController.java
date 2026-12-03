@@ -11,6 +11,24 @@ import org.springframework.web.bind.annotation.*;
 public class OperacaoController {
     private final OperacaoService service;private final AccessPolicy access;
     public OperacaoController(OperacaoService s,AccessPolicy a){service=s;access=a;}
+    @GetMapping("/VIAGEM/{ref}/minha/alteracao") public ResponseEntity<com.bevans.dto.AlteracaoViagemDTO.Minha> minhaAlteracao(@PathVariable Long ref){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.minhaAlteracao(ref,access.uid()));
+    }
+    @PostMapping("/VIAGEM/{ref}/minha/alteracao") public com.bevans.dto.AlteracaoViagemDTO.Item solicitarAlteracao(@PathVariable Long ref,@RequestBody com.bevans.dto.AlteracaoViagemDTO.Pedido pedido){
+        return service.solicitarAlteracao(ref,access.uid(),pedido);
+    }
+    @PutMapping("/VIAGEM/{ref}/minha/planejar-volta") public ResponseEntity<Void> planejarVolta(@PathVariable Long ref,@RequestBody com.bevans.dto.AlteracaoViagemDTO.Pedido pedido){
+        service.planejarVoltaDuranteIda(ref,access.uid(),pedido);return ResponseEntity.noContent().build();
+    }
+    @DeleteMapping("/VIAGEM/{ref}/minha/alteracao/{id}") public ResponseEntity<Void> cancelarAlteracao(@PathVariable Long ref,@PathVariable Long id){
+        service.cancelarAlteracao(ref,id,access.uid());return ResponseEntity.noContent().build();
+    }
+    @GetMapping("/VIAGEM/{ref}/alteracoes") public ResponseEntity<List<com.bevans.dto.AlteracaoViagemDTO.Item>> alteracoes(@PathVariable Long ref){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.alteracoesPendentes(ref,access.uid()));
+    }
+    @PutMapping("/VIAGEM/{ref}/alteracoes/{id}") public ResponseEntity<Void> decidirAlteracao(@PathVariable Long ref,@PathVariable Long id,@RequestBody com.bevans.dto.AlteracaoViagemDTO.Decisao decisao){
+        service.decidirAlteracao(ref,id,access.uid(),decisao);return ResponseEntity.noContent().build();
+    }
     @GetMapping("/VIAGEM/{ref}/concluir-ida") public ResponseEntity<OperacaoDTO.ConclusaoIda> consultarConclusaoIda(@PathVariable Long ref){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.consultarConclusaoIda(ref,access.uid()));
     }

@@ -53,6 +53,9 @@ public class OperacaoService {
     }
 
     @org.springframework.beans.factory.annotation.Autowired private OrdemRoteiroRepository ordens;
+    @org.springframework.beans.factory.annotation.Autowired private AlteracaoViagemRepository alteracoes;
+    @org.springframework.beans.factory.annotation.Autowired private EnderecoRepository enderecos;
+    @org.springframework.beans.factory.annotation.Value("${APP_ALTERACAO_VIAGEM_ATIVA_ENABLED:false}") private boolean alteracaoAtivaHabilitada;
     private static final Set<String> EXTREMOS = Set.of("ORIGEM", "DESTINO");
     private static final ObjectMapper JSON_ORDEM = new ObjectMapper();
 
@@ -238,8 +241,13 @@ public class OperacaoService {
         var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         var fixas = fixasAtivas(o, pontos, rs);
         var original = SequenciaOperacional.chaves(lerRoteiro(o.getRoteiroJson()));
-        var livres = original.stream().filter(p -> !fixas.contains(p)).iterator();
-        var sugerida = SequenciaOperacional.chaves(pontos).stream().map(p -> fixas.contains(p) ? p : livres.next()).toList();
+        var atuais = SequenciaOperacional.chaves(pontos);
+        // Novos passageiros aprovados durante a execução não constam no snapshot de partida.
+        var livresOrdenadas = new LinkedHashSet<String>();
+        original.stream().filter(atuais::contains).filter(p -> !fixas.contains(p)).forEach(livresOrdenadas::add);
+        atuais.stream().filter(p -> !fixas.contains(p)).forEach(livresOrdenadas::add);
+        var livres = livresOrdenadas.iterator();
+        var sugerida = atuais.stream().map(p -> fixas.contains(p) ? p : livres.next()).toList();
         return new OrdemRoteiroDTO(tokenAtiva(o, rs), o.getOrdemRevisao() == 0 ? "VIGENTE" : "MANUAL",
                 emMovimento(o, uid), false, "ORIGINAL", itens(pontos, fixas, rs), sugerida);
     }
@@ -368,6 +376,11 @@ public class OperacaoService {
             return;
         }
         if(o==null)return;
+        if(tipo==TipoOperacao.VIAGEM&&("FINALIZADA".equals(evento)||"CANCELADA".equals(evento))){
+            for(var pedido:alteracoes.findByOperacaoIdAndEstadoOrderByIdAsc(o.id,"PENDENTE")){
+                pedido.estado="CANCELADA";pedido.decididaEm=clock.instant();pedido.decisor="ENCERRAMENTO";
+            }
+        }
         if("VALIDAR_FIM".equals(evento)){if(registros.countByOperacaoIdAndEstado(o.id,EstadoOperacional.EMBARCADO)>0)throw conflito("Há passageiros na van: confirme desembarques antes de encerrar.");return;}
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_"+evento,"CICLO:"+o.id+":"+evento));
     }
@@ -453,8 +466,194 @@ public class OperacaoService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public OperacaoDTO painel(TipoOperacao tipo,Long ref,String uid){
         var o=buscar(tipo,ref);dono(o,uid);var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);long a=rs.stream().filter(r->r.estado==EstadoOperacional.AGUARDANDO).count(),b=rs.stream().filter(r->r.estado==EstadoOperacional.EMBARCADO).count(),n=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU).count(),d=rs.stream().filter(r->r.estado==EstadoOperacional.DESEMBARCADO).count();
-        return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade(),o.getOrdemRevisao());
+        return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade(),o.getOrdemRevisao(),alteracaoAtivaHabilitada&&ativa(o)&&o.tipo==TipoOperacao.VIAGEM?alteracoes.countByOperacaoIdAndEstado(o.id,"PENDENTE"):0);
     }
+    // Solicitações são vinculadas à execução, não ao status diário genérico.
+    private Usuario passageiroAlteracao(OperacaoViagem o,String uid){
+        var u=usuario(uid);
+        if(!"PASSAGEIRO".equals(u.getTipo())||o.viagem==null||
+                !vinculos.existsByTurmaIdAndAlunoIdAndStatus(o.viagem.getTurma().getId(),u.getId(),"APROVADO"))
+            throw new AccessDeniedException("Passageiro não autorizado.");
+        return u;
+    }
+    private String impedimentoAlteracao(OperacaoViagem o){
+        if(!alteracaoAtivaHabilitada)return "Alteração durante viagem ainda indisponível.";
+        if(!ativa(o))return "A viagem não está mais ativa.";
+        if(!"PRIVADA".equals(o.viagem.getModalidade())||coletas.usaParadas(o.viagem.getTurma().getId(),o.sentido))
+            return "Alteração em viagem ativa disponível apenas no porta a porta privado.";
+        if(o.viagem.getIniciadaEm()==null||!LocalDate.now(clock).equals(o.viagem.getIniciadaEm().atZone(clock.getZone()).toLocalDate()))
+            return "A viagem pertence a outro dia.";
+        if(o.getRoteiroJson()==null)return "Roteiro operacional indisponível.";
+        return null;
+    }
+    private boolean alteravel(RegistroOperacional r,String sentido){
+        return r==null||r.estado==EstadoOperacional.AGUARDANDO||
+            ("VOLTA".equals(sentido)&&r.estado==EstadoOperacional.EMBARCADO);
+    }
+    private String impedimentoRegistro(OperacaoViagem o,RegistroOperacional r,List<RegistroOperacional> rs){
+        if(!alteravel(r,o.sentido))return "Sua parada já foi resolvida. Fale com o motorista.";
+        if(r!=null&&rs.stream().anyMatch(outro->outro.ordem>=r.ordem&&!alteravel(outro,o.sentido)))
+            return "A parada está no trecho já atendido. Fale com o motorista.";
+        if(r==null){
+            Integer capacidade=turmas.capacidadeAtual(o.viagem.getTurma().getId());
+            if(capacidade!=null&&rs.size()>=capacidade)return "A viagem atingiu a capacidade de passageiros.";
+        }
+        return null;
+    }
+    private void exigirAlteravel(OperacaoViagem o,RegistroOperacional r,List<RegistroOperacional> rs){
+        String erro=impedimentoAlteracao(o);if(erro==null)erro=impedimentoRegistro(o,r,rs);
+        if(erro!=null)throw conflito(erro);
+    }
+    private AlteracaoViagemDTO.Item itemAlteracao(AlteracaoViagem a,boolean novo){
+        return new AlteracaoViagemDTO.Item(a.id,a.aluno.getNome(),a.enderecoId,a.enderecoNome,a.estado,a.criadaEm,novo);
+    }
+    private String nomeEndereco(Endereco a){
+        String s=java.util.stream.Stream.of(a.getApelido(),a.getRua(),a.getNumero(),a.getBairro())
+            .filter(Objects::nonNull).map(String::trim).filter(v->!v.isEmpty()).collect(java.util.stream.Collectors.joining(" · "));
+        if(s.isBlank())s="Ponto confirmado no mapa";
+        return s.substring(0,Math.min(500,s.length()));
+    }
+    private Endereco enderecoAlteracao(Long id,Long aluno,boolean bloquear){
+        if(id==null||id<=0)throw new IllegalArgumentException("Selecione um endereço cadastrado.");
+        var a=(bloquear?enderecos.lockById(id):enderecos.findById(id)).orElseThrow(this::naoEncontrado);
+        if(a.getUsuario()==null||!aluno.equals(a.getUsuario().getId()))throw new AccessDeniedException("Endereço de outro titular.");
+        EnderecoService.validarCoordenadas(a.getLatitude(),a.getLongitude());return a;
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public AlteracaoViagemDTO.Minha minhaAlteracao(Long ref,String uid){
+        var o=buscar(TipoOperacao.VIAGEM,ref);var u=passageiroAlteracao(o,uid);
+        String erro=impedimentoAlteracao(o);
+        var r=registros.findByOperacaoIdAndAlunoId(o.id,u.getId()).orElse(null);
+        if(erro==null)erro=impedimentoRegistro(o,r,registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id));
+        var ultimo=alteracoes.findFirstByOperacaoIdAndAlunoIdOrderByIdDesc(o.id,u.getId()).orElse(null);
+        boolean volta=podePlanejarVolta(o);
+        Long enderecoVolta=null;
+        if(volta){
+            var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),o.viagem.getTurma().getId(),LocalDate.now(clock)).orElse(null);
+            if(p!=null&&PresencasEsperadas.inclui(p.getStatus(),"VOLTA")){
+                var a=p.getEnderecoVolta()!=null?p.getEnderecoVolta():p.getEndereco();
+                if(a!=null)enderecoVolta=a.getId();
+            }
+        }
+        return new AlteracaoViagemDTO.Minha(erro==null,o.sentido,erro,ultimo==null?null:itemAlteracao(ultimo,r==null),volta,enderecoVolta);
+    }
+    private boolean podePlanejarVolta(OperacaoViagem o){
+        return alteracaoAtivaHabilitada&&ativa(o)&&"PRIVADA".equals(o.viagem.getModalidade())&&"IDA".equals(o.sentido)&&
+            o.viagem.getIniciadaEm()!=null&&LocalDate.now(clock).equals(o.viagem.getIniciadaEm().atZone(clock.getZone()).toLocalDate())&&
+            !coletas.usaParadas(o.viagem.getTurma().getId(),"VOLTA");
+    }
+    @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
+    public void planejarVoltaDuranteIda(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
+        var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
+        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        if(!podePlanejarVolta(o))throw conflito("Planejamento antecipado disponível durante a ida privada para a volta porta a porta.");
+        var endereco=enderecoAlteracao(pedido==null?null:pedido.enderecoId(),u.getId(),true);
+        var turma=o.viagem.getTurma();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
+            var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(u);nova.setData(LocalDate.now(clock));return nova;
+        });
+        boolean ida=PresencasEsperadas.inclui(p.getStatus(),"IDA");
+        if(ida&&p.getEnderecoIda()==null&&!coletas.usaParadas(turma.getId(),"IDA"))p.setEnderecoIda(p.getEndereco());
+        p.setStatus(ida?"AMBOS":"VOLTA");
+        p.setEnderecoVolta(endereco);
+        p.setEndereco(ida&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);
+        presencas.saveAndFlush(p);
+    }
+    @Transactional
+    public AlteracaoViagemDTO.Item solicitarAlteracao(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
+        var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
+        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        var r=rs.stream().filter(v->u.getId().equals(v.aluno.getId())).findFirst().orElse(null);
+        exigirAlteravel(o,r,rs);
+        var a=enderecoAlteracao(pedido==null?null:pedido.enderecoId(),u.getId(),false);
+        var anterior=alteracoes.findFirstByOperacaoIdAndAlunoIdOrderByIdDesc(o.id,u.getId()).orElse(null);
+        if(anterior!=null&&"PENDENTE".equals(anterior.estado)){
+            if(Objects.equals(anterior.enderecoId,a.getId())&&anterior.latitude==a.getLatitude()&&anterior.longitude==a.getLongitude())
+                return itemAlteracao(anterior,r==null);
+            throw conflito("Cancele o pedido pendente antes de enviar outro.");
+        }
+        if(alteracoes.countByOperacaoIdAndAlunoId(o.id,u.getId())>=5)throw conflito("Limite de alterações desta viagem atingido.");
+        if(r!=null&&r.latitude==a.getLatitude()&&r.longitude==a.getLongitude())throw conflito("Este ponto já consta no roteiro.");
+        var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.enderecoId=a.getId();
+        nova.enderecoNome=nomeEndereco(a);nova.latitude=a.getLatitude();nova.longitude=a.getLongitude();nova.criadaEm=clock.instant();
+        return itemAlteracao(alteracoes.saveAndFlush(nova),r==null);
+    }
+    @Transactional
+    public void cancelarAlteracao(Long ref,Long id,String uid){
+        var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
+        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        var a=alteracoes.findById(id).filter(v->v.operacao.id.equals(o.id)&&v.aluno.getId().equals(u.getId())).orElseThrow(this::naoEncontrado);
+        if("CANCELADA".equals(a.estado))return;
+        if(!"PENDENTE".equals(a.estado))throw conflito("O pedido já foi analisado.");
+        a.estado="CANCELADA";a.decididaEm=clock.instant();a.decisor="USUARIO:"+u.getId();
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public List<AlteracaoViagemDTO.Item> alteracoesPendentes(Long ref,String uid){
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
+        if(!alteracaoAtivaHabilitada||!ativa(o))return List.of();
+        var ids=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id).stream().map(r->r.aluno.getId()).collect(java.util.stream.Collectors.toSet());
+        return alteracoes.findByOperacaoIdAndEstadoOrderByIdAsc(o.id,"PENDENTE").stream().map(a->itemAlteracao(a,!ids.contains(a.aluno.getId()))).toList();
+    }
+    @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
+    public void decidirAlteracao(Long ref,Long id,String uid,AlteracaoViagemDTO.Decisao decisao){
+        if(decisao==null||decisao.aprovar()==null)throw new IllegalArgumentException("Informe a decisão.");
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        var a=alteracoes.findById(id).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);
+        String estado=decisao.aprovar()?"APROVADA":"RECUSADA";
+        if(estado.equals(a.estado))return;
+        if(!"PENDENTE".equals(a.estado))throw conflito("O pedido já foi analisado ou cancelado.");
+        if(decisao.aprovar()){
+            if(!vinculos.existsByTurmaIdAndAlunoIdAndStatus(o.viagem.getTurma().getId(),a.aluno.getId(),"APROVADO"))
+                throw conflito("Passageiro não está mais vinculado à turma.");
+            var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+            var r=rs.stream().filter(v->a.aluno.getId().equals(v.aluno.getId())).findFirst().orElse(null);
+            exigirAlteravel(o,r,rs);
+            var fix=gpsViagem.consultar(ref,uid);
+            if(!"ATUALIZADA".equals(fix.estado())||fix.observadoEm()==null||fix.observadoEm().isBefore(clock.instant().minusSeconds(12))||
+                    fix.precisao()==null||fix.precisao()>35||fix.velocidade()==null||fix.velocidade()>0.5)
+                throw conflito("Pare a van e aguarde uma posição GPS recente antes de aprovar.");
+            var endereco=enderecoAlteracao(a.enderecoId,a.aluno.getId(),true);
+            if(a.latitude!=endereco.getLatitude()||a.longitude!=endereco.getLongitude()||!a.enderecoNome.equals(nomeEndereco(endereco)))
+                throw conflito("O endereço mudou desde o pedido. Recuse e solicite um novo pedido.");
+            var pontos=new ArrayList<>(lerRoteiro(o.getRoteiroEfetivo()));
+            var novo=new PassageiroRotaDTO(a.aluno.getId(),a.aluno.getNome(),a.latitude,a.longitude);
+            var ponto=new PontoColetaPrivadaDTO("INDIVIDUAL",null,novo.getNome(),a.latitude,a.longitude,List.of(novo));
+            if(r==null){
+                // Inserir no fim do sufixo preserva o ponto atual e todos os já atendidos.
+                int ordem=pontos.size()-1;pontos.add(ordem,ponto);
+                adicionar(o,a.aluno.getId(),null,novo.getNome(),null,ordem,a.latitude,a.longitude,new HashSet<>());
+            }else{
+                int ordem=r.ordem;
+                if(ordem<1||ordem>=pontos.size()-1||pontos.get(ordem).passageiros().size()!=1||
+                        !a.aluno.getId().equals(pontos.get(ordem).passageiros().getFirst().getId()))
+                    throw conflito("O roteiro mudou. Atualize o controle.");
+                pontos.set(ordem,ponto);r.latitude=a.latitude;r.longitude=a.longitude;
+                r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
+            }
+            o.revisarOrdem(jsonOrdem(pontos));
+            var turma=o.viagem.getTurma();
+            var p=presencas.findByUsuarioIdAndTurmaIdAndData(a.aluno.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
+                var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(a.aluno);nova.setData(LocalDate.now(clock));return nova;
+            });
+            String outro="IDA".equals(o.sentido)?"VOLTA":"IDA";
+            boolean ambos=PresencasEsperadas.inclui(p.getStatus(),outro);
+            p.setStatus(ambos?"AMBOS":o.sentido);
+            if("IDA".equals(o.sentido)){
+                if(ambos&&p.getEnderecoVolta()==null)p.setEnderecoVolta(p.getEndereco());
+                p.setEnderecoIda(endereco);
+            }else{
+                if(ambos&&p.getEnderecoIda()==null)p.setEnderecoIda(p.getEndereco());
+                p.setEnderecoVolta(endereco);
+            }
+            p.setEndereco(ambos&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);presencas.save(p);
+            registros.flush();operacoes.flush();
+        }
+        a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+    }
+
     private RegistroOperacional proprio(OperacaoViagem o,String uid){
         var u=usuario(uid);if(o.tipo!=TipoOperacao.VIAGEM||!"PASSAGEIRO".equals(u.getTipo())||!vinculos.existsByTurmaIdAndAlunoIdAndStatus(o.viagem.getTurma().getId(),u.getId(),"APROVADO"))throw new AccessDeniedException("Passageiro não autorizado.");
         return registros.findByOperacaoIdAndAlunoId(o.id,u.getId()).orElseThrow(this::naoEncontrado);

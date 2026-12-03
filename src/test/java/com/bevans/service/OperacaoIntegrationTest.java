@@ -126,6 +126,8 @@ class OperacaoIntegrationTest {
         var c=cenario();var a=usuario("PASSAGEIRO");
         var vinculo=new AlunoTurma();vinculo.setTurma(c.turma());vinculo.setAluno(a);vinculo.setStatus("APROVADO");vinculos.save(vinculo);
         var e=new Endereco();e.setUsuario(a);e.setLatitude(-8.15);e.setLongitude(-35.15);e=enderecos.save(e);
+        // A partida exige resposta de todos os aprovados; presença tardia parte de NAO_VOU.
+        var ausente=new Presenca();ausente.setUsuario(a);ausente.setTurma(c.turma());ausente.setData(LocalDate.now(clock));ausente.setStatus("NAO_VOU");presencas.saveAndFlush(ausente);
         Long id=iniciar(c,"VOLTA");String dono=c.dono().getFirebaseUid(),aluno=a.getFirebaseUid();
         var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(e.getId()));
         assertTrue(pedido.novoPassageiro());assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());

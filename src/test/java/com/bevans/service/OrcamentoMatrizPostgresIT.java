@@ -61,6 +61,12 @@ class OrcamentoMatrizPostgresIT {
             assertEquals(List.of(4L, 4L, 8L), jdbc.queryForList(
                     "SELECT elementos FROM consumo_matriz_viaria WHERE mes = DATE '2026-12-01' ORDER BY modalidade",
                     Long.class));
+            reserva.executeWithoutResult(ignorado -> contador.reservarDirectionsVolta(2));
+            reserva.executeWithoutResult(ignorado -> contador.reservarDirectionsVolta(2));
+            assertEquals(503,assertThrows(ResponseStatusException.class, () ->
+                    reserva.executeWithoutResult(ignorado -> contador.reservarDirectionsVolta(2))).getStatusCode().value());
+            assertEquals(2L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE modalidade='DIRECTIONS_VOLTA'",Long.class));
+            assertEquals(8L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE modalidade='TOTAL'",Long.class));
         } finally {
             jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
         }

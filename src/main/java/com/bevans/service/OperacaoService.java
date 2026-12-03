@@ -149,7 +149,7 @@ public class OperacaoService {
         var manual = dados.manual();
         var preferida = dados.preferida();
         // A chamada externa ocorre após a leitura transacional dos pontos.
-        var proposta = planejamento.sugerir(pontos, dados.entrada().modalidade());
+        var proposta = planejamento.sugerir(pontos, dados.entrada().modalidade(), "VOLTA".equals(sentido));
         var sugerida = proposta.aplicar(pontos);
         var chaves = SequenciaOperacional.chaves(pontos);
         boolean manualAtual = manual != null && manual.size() == chaves.size() &&

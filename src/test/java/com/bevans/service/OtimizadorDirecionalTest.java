@@ -107,6 +107,28 @@ class OtimizadorDirecionalTest {
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> plano.aplicar(mudou)).getStatusCode().value());
     }
 
+    @Test void refinaSomenteVoltaPrivadaEReutilizaProposta() {
+        var matriz = mock(MatrizViariaMapbox.class);
+        when(matriz.habilitada()).thenReturn(true);
+        var refinamento = mock(RefinamentoVolta.class);
+        when(refinamento.habilitado()).thenReturn(true);
+        when(refinamento.refinar(any(),any(),any(),any())).thenReturn(new int[]{0,2,1,3});
+        var planejamento = new PlanejamentoLogistico(matriz,2000);
+        org.springframework.test.util.ReflectionTestUtils.setField(planejamento,"refinamento",refinamento);
+        var pontos = List.of(ponto("ORIGEM",-35.1,null),ponto("INDIVIDUAL",-35.2,7L),
+                ponto("INDIVIDUAL",-35.25,8L),ponto("DESTINO",-35.3,null));
+        when(matriz.calcular(any(),any(),any())).thenReturn(new long[][]{
+                {0,1,50,50},{50,0,1,50},{50,50,0,1},{50,50,50,0}});
+        var privada = OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA;
+        assertEquals(7L,planejamento.planejar(pontos,privada,true,false).aplicar(pontos).get(1).passageiros().getFirst().getId());
+        verifyNoInteractions(refinamento);
+        assertEquals(8L,planejamento.planejar(pontos,privada,true,true).aplicar(pontos).get(1).passageiros().getFirst().getId());
+        assertEquals(8L,planejamento.sugerir(pontos,privada,true).aplicar(pontos).get(1).passageiros().getFirst().getId());
+        verify(refinamento,times(1)).refinar(any(),any(),any(),any());
+        planejamento.planejar(pontos,OrcamentoMatrizViaria.Modalidade.EXCURSAO,true,true);
+        verify(refinamento,times(1)).refinar(any(),any(),any(),any());
+    }
+
     private PontoColetaPrivadaDTO ponto(String tipo, double lon, Long aluno) {
         return new PontoColetaPrivadaDTO(tipo, null, "Sintético", -8.3, lon,
                 aluno == null ? List.of() : List.of(new PassageiroRotaDTO(aluno, "Pessoa", -8.3, lon)));

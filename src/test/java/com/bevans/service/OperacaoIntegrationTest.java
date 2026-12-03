@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties={"spring.config.import=","app.firebase.enabled=false","spring.datasource.url=jdbc:h2:mem:operacao;DB_CLOSE_DELAY=-1",
  "spring.datasource.username=sa","spring.datasource.password=","spring.datasource.driver-class-name=org.h2.Driver",
- "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.jpa.hibernate.ddl-auto=create-drop","spring.sql.init.mode=never"})
+ "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.jpa.hibernate.ddl-auto=create-drop","spring.sql.init.mode=never","APP_ALTERACAO_VIAGEM_ATIVA_ENABLED=true"})
 @Import(OperacaoIntegrationTest.Tempo.class)
 class OperacaoIntegrationTest {
     static class Relogio extends Clock {
@@ -69,6 +69,47 @@ class OperacaoIntegrationTest {
     }
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
+
+    @Test void pedidoAtivoExigeMotoristaParadoEAtualizaSnapshotEPresencaSemAlterarOriginal(){
+        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        Long novo=p.getEnderecoVolta().getId();
+        var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(novo));
+        assertEquals(pedido.id(),service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(novo)).id());
+        assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).alteracoesPendentes());
+        assertEquals(-8.1,service.roteiroViagem(id,dono).get(1).latitude());
+        assertThrows(AccessDeniedException.class,()->service.decidirAlteracao(id,pedido.id(),aluno,new AlteracaoViagemDTO.Decisao(true)));
+        assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true)));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-alteracao",-8.05,-35.05,clock.instant(),5.0,0.0));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        assertEquals(-8.2,service.roteiroViagem(id,dono).get(1).latitude());
+        assertEquals(-8.2,service.rotaAtiva(c.turma().getId(),"IDA").getFirst().getLatitude());
+        assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).ordemRevisao());
+        assertEquals(0,service.painel(TipoOperacao.VIAGEM,id,dono).alteracoesPendentes());
+        assertEquals("APROVADA",service.minhaAlteracao(id,aluno).solicitacao().estado());
+        var salva=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        assertEquals("AMBOS",salva.getStatus());assertEquals(novo,salva.getEnderecoIda().getId());assertEquals(novo,salva.getEnderecoVolta().getId());
+        assertTrue(operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow().getRoteiroJson().contains("-8.1"));
+        var r=service.minha(id,aluno);
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),dono,estado(EstadoOperacional.EMBARCADO,r.versao()));
+        assertFalse(service.minhaAlteracao(id,aluno).habilitada());
+    }
+
+    @Test void presencaTardiaAdicionaSomenteAposAprovacaoEPermiteReordenar(){
+        var c=cenario();var a=usuario("PASSAGEIRO");
+        var vinculo=new AlunoTurma();vinculo.setTurma(c.turma());vinculo.setAluno(a);vinculo.setStatus("APROVADO");vinculos.save(vinculo);
+        var e=new Endereco();e.setUsuario(a);e.setLatitude(-8.15);e.setLongitude(-35.15);e=enderecos.save(e);
+        Long id=iniciar(c,"VOLTA");String dono=c.dono().getFirebaseUid(),aluno=a.getFirebaseUid();
+        var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(e.getId()));
+        assertTrue(pedido.novoPassageiro());assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-tardio",-8.25,-35.25,clock.instant(),5.0,0.0));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        assertEquals(2,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        assertEquals(a.getId(),service.roteiroViagem(id,dono).get(2).passageiros().getFirst().getId());
+        var ordem=service.ordemAtiva(id,dono);assertEquals(4,ordem.sugerida().size());
+        assertEquals("VOLTA",presencas.findByUsuarioIdAndTurmaIdAndData(a.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow().getStatus());
+        assertEquals(EstadoOperacional.AGUARDANDO,service.minha(id,aluno).estado());
+    }
 
     @Test void statusDistingueNaoIniciadaGpsAusenteRecenteExpiradoEEncerramento(){
         var c=cenario();String uid=c.aluno().getFirebaseUid();Long turma=c.turma().getId();

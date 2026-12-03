@@ -2,7 +2,8 @@ package com.bevans.dto;
 import com.bevans.model.*;
 import java.time.Instant;
 import java.util.List;
-public record OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade,long ordemRevisao){
+public record OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade,long ordemRevisao,long alteracoesPendentes){
+    public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade,long ordemRevisao){this(id,tipo,referenciaId,sentido,contadores,registros,modalidade,ordemRevisao,0);}
     public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros){this(id,tipo,referenciaId,sentido,contadores,registros,null,0);}
     public OperacaoDTO(Long id,TipoOperacao tipo,Long referenciaId,String sentido,Contadores contadores,List<Registro> registros,String modalidade){
         this(id,tipo,referenciaId,sentido,contadores,registros,modalidade,0);

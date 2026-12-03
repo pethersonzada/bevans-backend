@@ -376,6 +376,11 @@ public class OperacaoService {
             return;
         }
         if(o==null)return;
+        if(tipo==TipoOperacao.VIAGEM&&("FINALIZADA".equals(evento)||"CANCELADA".equals(evento))){
+            for(var pedido:alteracoes.findByOperacaoIdAndEstadoOrderByIdAsc(o.id,"PENDENTE")){
+                pedido.estado="CANCELADA";pedido.decididaEm=clock.instant();pedido.decisor="ENCERRAMENTO";
+            }
+        }
         if("VALIDAR_FIM".equals(evento)){if(registros.countByOperacaoIdAndEstado(o.id,EstadoOperacional.EMBARCADO)>0)throw conflito("Há passageiros na van: confirme desembarques antes de encerrar.");return;}
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_"+evento,"CICLO:"+o.id+":"+evento));
     }
@@ -521,7 +526,39 @@ public class OperacaoService {
         var r=registros.findByOperacaoIdAndAlunoId(o.id,u.getId()).orElse(null);
         if(erro==null)erro=impedimentoRegistro(o,r,registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id));
         var ultimo=alteracoes.findFirstByOperacaoIdAndAlunoIdOrderByIdDesc(o.id,u.getId()).orElse(null);
-        return new AlteracaoViagemDTO.Minha(erro==null,o.sentido,erro,ultimo==null?null:itemAlteracao(ultimo,r==null));
+        boolean volta=podePlanejarVolta(o);
+        Long enderecoVolta=null;
+        if(volta){
+            var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),o.viagem.getTurma().getId(),LocalDate.now(clock)).orElse(null);
+            if(p!=null&&PresencasEsperadas.inclui(p.getStatus(),"VOLTA")){
+                var a=p.getEnderecoVolta()!=null?p.getEnderecoVolta():p.getEndereco();
+                if(a!=null)enderecoVolta=a.getId();
+            }
+        }
+        return new AlteracaoViagemDTO.Minha(erro==null,o.sentido,erro,ultimo==null?null:itemAlteracao(ultimo,r==null),volta,enderecoVolta);
+    }
+    private boolean podePlanejarVolta(OperacaoViagem o){
+        return alteracaoAtivaHabilitada&&ativa(o)&&"PRIVADA".equals(o.viagem.getModalidade())&&"IDA".equals(o.sentido)&&
+            o.viagem.getIniciadaEm()!=null&&LocalDate.now(clock).equals(o.viagem.getIniciadaEm().atZone(clock.getZone()).toLocalDate())&&
+            !coletas.usaParadas(o.viagem.getTurma().getId(),"VOLTA");
+    }
+    @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
+    public void planejarVoltaDuranteIda(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
+        var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
+        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        if(!podePlanejarVolta(o))throw conflito("Planejamento antecipado disponível durante a ida privada para a volta porta a porta.");
+        var endereco=enderecoAlteracao(pedido==null?null:pedido.enderecoId(),u.getId(),true);
+        var turma=o.viagem.getTurma();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
+            var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(u);nova.setData(LocalDate.now(clock));return nova;
+        });
+        boolean ida=PresencasEsperadas.inclui(p.getStatus(),"IDA");
+        if(ida&&p.getEnderecoIda()==null&&!coletas.usaParadas(turma.getId(),"IDA"))p.setEnderecoIda(p.getEndereco());
+        p.setStatus(ida?"AMBOS":"VOLTA");
+        p.setEnderecoVolta(endereco);
+        p.setEndereco(ida&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);
+        presencas.saveAndFlush(p);
     }
     @Transactional
     public AlteracaoViagemDTO.Item solicitarAlteracao(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
@@ -611,7 +648,7 @@ public class OperacaoService {
                 if(ambos&&p.getEnderecoIda()==null)p.setEnderecoIda(p.getEndereco());
                 p.setEnderecoVolta(endereco);
             }
-            p.setEndereco(endereco);presencas.save(p);
+            p.setEndereco(ambos&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);presencas.save(p);
             registros.flush();operacoes.flush();
         }
         a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();

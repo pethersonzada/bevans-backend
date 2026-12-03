@@ -95,6 +95,33 @@ class OperacaoIntegrationTest {
         assertFalse(service.minhaAlteracao(id,aluno).habilitada());
     }
 
+    @Test void planejarVoltaDuranteIdaPreservaPresencaERoteiroAtivo(){
+        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        Long ida=p.getEnderecoIda().getId();
+        var novo=new Endereco();novo.setUsuario(c.aluno());novo.setLatitude(-8.22);novo.setLongitude(-35.22);novo=enderecos.save(novo);
+        assertTrue(service.minhaAlteracao(id,aluno).podePlanejarVolta());
+        service.planejarVoltaDuranteIda(id,aluno,new AlteracaoViagemDTO.Pedido(novo.getId()));
+        var salva=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        assertEquals("AMBOS",salva.getStatus());assertEquals(ida,salva.getEnderecoIda().getId());assertEquals(novo.getId(),salva.getEnderecoVolta().getId());
+        assertEquals(0,service.painel(TipoOperacao.VIAGEM,id,dono).ordemRevisao());
+        assertEquals(-8.1,service.roteiroViagem(id,dono).get(1).latitude());
+    }
+
+    @Test void pedidoCanceladoNaoPodeSerAprovadoEEnderecoAlheioNaoPodeSerUsado(){
+        var c=cenario();var outro=passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");
+        String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var alheio=presencas.findByUsuarioIdAndTurmaIdAndData(outro.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        assertThrows(AccessDeniedException.class,()->service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(alheio.getEnderecoIda().getId())));
+        var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        assertThrows(ResponseStatusException.class,()->service.cancelarAlteracao(id,pedido.id(),outro.getFirebaseUid()));
+        service.cancelarAlteracao(id,pedido.id(),aluno);
+        assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true)));
+        assertEquals("CANCELADA",service.minhaAlteracao(id,aluno).solicitacao().estado());
+        assertEquals(0,service.painel(TipoOperacao.VIAGEM,id,dono).ordemRevisao());
+    }
+
     @Test void presencaTardiaAdicionaSomenteAposAprovacaoEPermiteReordenar(){
         var c=cenario();var a=usuario("PASSAGEIRO");
         var vinculo=new AlunoTurma();vinculo.setTurma(c.turma());vinculo.setAluno(a);vinculo.setStatus("APROVADO");vinculos.save(vinculo);

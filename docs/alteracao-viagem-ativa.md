@@ -12,9 +12,11 @@ que um novo passageiro da volta está realmente na van antes de aprovar.
 A atualização ocorre sob o lock da turma e na mesma transação: presença diária,
 registro operacional e revisão do roteiro. O snapshot original permanece intacto.
 Novas paradas entram antes do destino final; motorista pode reordenar o sufixo permitido.
-O outro sentido permanece como estava. Cancelamento da presença, paradas fixas,
-rotas públicas, excursões, edição do sentido futuro durante viagem e push não fazem
-parte desta primeira versão. O motorista vê pedidos no painel e no mapa via polling.
+O outro sentido permanece como estava ao aprovar uma alteração ativa. Durante a ida
+privada, o passageiro também pode confirmar ou mudar a volta porta a porta diretamente,
+sem aprovação, sem modificar presença de ida nem o roteiro em execução. Pedidos pendentes
+são cancelados ao encerrar a viagem. Cancelamento da presença, alteração de paradas fixas,
+rotas públicas, excursões e push não fazem parte desta primeira versão. O motorista vê pedidos no painel e no mapa via polling.
 
 Deploy: migration 029, permissões de tabela/sequência para o usuário da aplicação,
 novo backend e novo APK de motorista e passageiro. A flag

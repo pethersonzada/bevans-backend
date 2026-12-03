@@ -7,5 +7,5 @@ public final class AlteracaoViagemDTO {
     public record Item(Long id,String nome,Long enderecoId,String enderecoNome,String estado,Instant criadaEm,boolean novoPassageiro) {
         @Override public String toString(){return "AlteracaoViagem[dados privados]";}
     }
-    public record Minha(boolean habilitada,String sentido,String motivo,Item solicitacao) {}
+    public record Minha(boolean habilitada,String sentido,String motivo,Item solicitacao,boolean podePlanejarVolta,Long enderecoVoltaPlanejadoId) {}
 }

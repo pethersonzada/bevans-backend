@@ -68,6 +68,7 @@ public class TelemetriaViagemService {
         var e = estimar(roteiro);
         obter(v,agora).revisar(revisao,e == null ? null : e.metros(),e == null ? null : e.segundos());
     }
+    public void registrarDirections(Viagem v, Instant agora, long total) { obter(v,agora).registrarConsultasDirections(total); }
     public void finalizar(Viagem v, Instant agora, String estado) {
         obter(v,agora).finalizar(agora,estado);
     }

@@ -6,12 +6,13 @@ sequencial. Não executar em produção durante homologação.
 
 ## Orçamentos (UTC)
 
-- `APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS=9000` (requisições)
-- `APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS=300` (requisições)
+- `APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS=18000` (requisições)
+- `APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS=600` (requisições)
 - `APP_MAPBOX_MATRIX_MONTHLY_ELEMENTS=90000` (elementos, já existente)
 - `APP_MAPBOX_MATRIX_DAILY_ELEMENTS=3000` (elementos)
 - Tetos de refinamento IDA/VOLTA existentes continuam adicionais ao global.
-- `APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS=48` (reservas por viagem, configurável de 1 a 10000). Sem reset por revisão, dia, mês, reinício ou troca de dispositivo. Aplicar **034-limite-directions-viagem.sql** após 033 antes do novo JAR; mantém contagens anteriores. O cliente novo confia exclusivamente nas reservas confirmadas pelo servidor.
+- `APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS=100` (limite base, de 1 a 300).
+- `APP_MAPBOX_DIRECTIONS_TRIP_BONUS_REQUESTS=200` (reserva extra automática, de 0 a 300 menos o limite base). A soma não pode exceder 300; configuração inválida bloqueia reservas com `ContadorIndisponivel`. A primeira reserva bônus confirmada gera WARN `directions_bonus` após commit, sem coordenadas ou credenciais. Por padrão 100 reservas normais + 200 bônus = 300; ambas consomem os mesmos orçamentos globais. Sem reset por revisão, dia, mês, reinício ou troca de dispositivo. Aplicar **034-limite-directions-viagem.sql** após 033 antes do novo JAR; mantém contagens anteriores. Se a 034 já foi aplicada, aumentar o limite não exige nova migração. Variável definida no ambiente prevalece sobre o padrão. O cliente novo confia exclusivamente nas reservas confirmadas pelo servidor.
 - A 032 soma os contadores mensais Directions IDA/VOLTA existentes ao total.
   Como não havia histórico diário, atribui conservadoramente o consumo do mês
   ao dia UTC da migração. O consumo diário normaliza no dia seguinte.
@@ -74,9 +75,7 @@ serviços externos que usem as mesmas credenciais diretamente.
 `APP_MAPBOX_NAVIGATION_GATEWAY_ENABLED=false` por padrão.
 `APP_MAPBOX_DIRECTIONS_TOKEN` (fallback APP_MAPBOX_MATRIX_TOKEN) é segredo
 do servidor. Não habilitar antes de verificar licença, franquia real da conta,
-permissões, CI e cliente compatível. Para conta de avaliação com franquia
-Matrix de 10 mil, reduzir explicitamente os limites Matrix; os defaults não
-são garantia de franquia. Evitar logs HTTP detalhados, tracing de URI e
+permissões, CI e cliente compatível. Para conta de avaliação sem meio de pagamento (limites publicados de 10 mil para Directions e Matrix), reduzir explicitamente o mensal Directions para 9000 e os limites Matrix de acordo com a conta. A franquia padrão de Directions com meio de pagamento é de 100 mil solicitações/mês; os defaults não são garantia de franquia, e outros consumidores da conta também contam. Consultar https://www.mapbox.com/pricing e https://docs.mapbox.com/accounts/guides/signup/ antes de ativar. Evitar logs HTTP detalhados, tracing de URI e
 captura de corpo de resposta. O frontend atual ainda usa Directions direto;
 a migração do cliente e desativação da credencial de roteamento direto são
 necessárias para garantir teto global fim a fim. Não usar fallback direto

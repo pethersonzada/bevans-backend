@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class OperacaoService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private PresencaNotificacaoService avisosPresenca;
     private final OperacaoViagemRepository operacoes;private final RegistroOperacionalRepository registros;private final EventoOperacionalRepository eventos;
     private final ViagemRepository viagens;private final ExecucaoExcursaoRepository execucoes;private final TurmaRepository turmas;
     private final ExcursaoRepository excursoes;private final UsuarioRepository usuarios;private final AlunoTurmaRepository vinculos;
@@ -603,12 +604,14 @@ public class OperacaoService {
         var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
             var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(u);nova.setData(LocalDate.now(clock));return nova;
         });
+        String statusAnterior=p.getStatus();
         boolean ida=PresencasEsperadas.inclui(p.getStatus(),"IDA");
         if(ida&&p.getEnderecoIda()==null&&!coletas.usaParadas(turma.getId(),"IDA"))p.setEnderecoIda(p.getEndereco());
         p.setStatus(ida?"AMBOS":"VOLTA");
         p.setEnderecoVolta(endereco);
         p.setEndereco(ida&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);
         presencas.saveAndFlush(p);
+        if(avisosPresenca!=null)avisosPresenca.alterada(turma.getId(),u.getId(),LocalDate.now(clock),statusAnterior,p.getStatus());
     }
     @Transactional
     public AlteracaoViagemDTO.Item solicitarAlteracao(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){

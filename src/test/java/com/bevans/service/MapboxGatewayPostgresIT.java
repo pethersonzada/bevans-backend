@@ -51,7 +51,7 @@ class MapboxGatewayPostgresIT {
             var reiniciado=new OrcamentoMatrizViaria(jdbc,clock,20,80);
             for(long n=2;n<=12;n++){
                 clock.avancar(15);
-                assertEquals(n,tx.execute(s->reiniciado.reservarNavegacao(1L)));
+                assertEquals(n,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
             }
             clock.avancar(15);
             assertEquals("Orcamento",assertThrows(OrcamentoMatrizViaria.Indisponivel.class,
@@ -65,7 +65,7 @@ class MapboxGatewayPostgresIT {
             assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM mapbox_navegacao WHERE viagem_id=2",Long.class));
             assertEquals(13L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2026-12-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
             clock.avancar(86400);
-            assertEquals(1L,tx.execute(s->reiniciado.reservarNavegacao(2L)));
+            assertEquals(1L,tx.<Long>execute(s->reiniciado.reservarNavegacao(2L)).longValue());
             assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(s->reiniciado.reservarDirectionsVolta(10)));
             ReflectionTestUtils.setField(reiniciado,"directionsMes",100L);
             tx.executeWithoutResult(s->reiniciado.suspender("DIRECTIONS","90"));
@@ -73,7 +73,7 @@ class MapboxGatewayPostgresIT {
             var bloqueio=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->novo.reservarNavegacao(3L)));
             assertEquals("Limite",bloqueio.codigo());assertTrue(bloqueio.espera()>=90);
             clock.avancar(90);
-            assertEquals(1L,tx.execute(s->novo.reservarNavegacao(3L)));
+            assertEquals(1L,tx.<Long>execute(s->novo.reservarNavegacao(3L)).longValue());
             ReflectionTestUtils.setField(novo,"matrixDia",6L);
             tx.executeWithoutResult(s->novo.reservar(OrcamentoMatrizViaria.Modalidade.EXCURSAO,4));
             assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(s->novo.reservar(OrcamentoMatrizViaria.Modalidade.EXCURSAO,4)));

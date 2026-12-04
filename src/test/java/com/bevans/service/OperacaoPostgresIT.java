@@ -8,6 +8,35 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 /** Migra schema exclusivo antes de subir o contexto em validate, sem update. */
 class OperacaoPostgresIT extends OperacaoIntegrationTest {
+    @org.junit.jupiter.api.Test void gatewayValidaTitularRevisaoEGravaContadorNaTelemetria(){
+        var c=cenario();Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.access.AccessDeniedException.class,
+            ()->service.reservarMapbox(id,c.aluno().getFirebaseUid(),0,1,2,true));
+        var outro=usuario("MOTORISTA");
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.access.AccessDeniedException.class,
+            ()->service.reservarMapbox(id,outro.getFirebaseUid(),0,1,2,true));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->service.reservarMapbox(id,dono,99,1,2,true));
+        org.junit.jupiter.api.Assertions.assertEquals("SemGps",org.junit.jupiter.api.Assertions.assertThrows(
+            OrcamentoMatrizViaria.Indisponivel.class,()->service.reservarMapbox(id,dono,0,1,2,true)).codigo());
+        gpsViagem.enviar(id,dono,new com.bevans.dto.PosicaoRequest("fix-gateway",-8.05,-35.05,clock.instant(),5.0,0.0));
+        var reserva=service.reservarMapbox(id,dono,0,1,2,true);
+        org.junit.jupiter.api.Assertions.assertEquals(1,reserva.consultas());
+        org.junit.jupiter.api.Assertions.assertEquals(3,reserva.pontos().size());
+        org.junit.jupiter.api.Assertions.assertEquals(-8.05,reserva.pontos().getFirst().latitude());
+        org.junit.jupiter.api.Assertions.assertEquals(-8.1,reserva.pontos().get(1).latitude());
+        org.junit.jupiter.api.Assertions.assertEquals(1L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
+        org.junit.jupiter.api.Assertions.assertEquals("EmCurso",org.junit.jupiter.api.Assertions.assertThrows(
+            OrcamentoMatrizViaria.Indisponivel.class,()->service.reservarMapbox(id,dono,0,1,2,true)).codigo());
+        ((Relogio)clock).agora=clock.instant().plusSeconds(15);
+        service.reservarMapbox(id,dono,0,1,2,true);
+        org.junit.jupiter.api.Assertions.assertEquals(2L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
+        cancelamentoViagem.cancelar(id,dono);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->service.reservarMapbox(id,dono,0,1,2,true));
+        org.junit.jupiter.api.Assertions.assertEquals(2L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
+    }
+
     @DynamicPropertySource static void postgres(DynamicPropertyRegistry r)throws Exception{
         String schema="operacao_"+UUID.randomUUID().toString().replace("-","");String url="jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="+schema;
         try(var c=DriverManager.getConnection(url,"postgres","local-test-only")){

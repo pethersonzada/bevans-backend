@@ -79,4 +79,10 @@ class MapboxGatewayTest {
         assertEquals("LOCAL",r.estado());assertEquals(5L,r.consultasDirections());assertNull(r.dados());
         assertFalse(r.toString().contains("token-sintetico"));
     }
+    @Test void contadorAcimaDoTetoAnteriorContinuaNoContrato(){
+        autorizar(100);resposta(200,"{\"code\":\"NoSegment\"}",null);
+        var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
+        assertEquals(100L,r.consultasDirections());assertEquals("NoSegment",r.codigo());
+        verify(http,times(1)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
 }

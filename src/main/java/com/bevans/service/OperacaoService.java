@@ -764,6 +764,7 @@ public class OperacaoService {
                 r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
             }
             o.revisarOrdem(jsonOrdem(pontos));
+            publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
             if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
             var turma=o.viagem.getTurma();
             var p=presencas.findByUsuarioIdAndTurmaIdAndData(a.aluno.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{

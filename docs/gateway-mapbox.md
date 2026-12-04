@@ -11,8 +11,7 @@ sequencial. Não executar em produção durante homologação.
 - `APP_MAPBOX_MATRIX_MONTHLY_ELEMENTS=90000` (elementos, já existente)
 - `APP_MAPBOX_MATRIX_DAILY_ELEMENTS=3000` (elementos)
 - Tetos de refinamento IDA/VOLTA existentes continuam adicionais ao global.
-- Limite absoluto da navegação: 12 reservas por viagem, sem reset por revisão,
-  dia, mês, reinício do processo ou troca de dispositivo.
+- `APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS=48` (reservas por viagem, configurável de 1 a 10000). Sem reset por revisão, dia, mês, reinício ou troca de dispositivo. Aplicar **034-limite-directions-viagem.sql** após 033 antes do novo JAR; mantém contagens anteriores. O cliente novo confia exclusivamente nas reservas confirmadas pelo servidor.
 - A 032 soma os contadores mensais Directions IDA/VOLTA existentes ao total.
   Como não havia histórico diário, atribui conservadoramente o consumo do mês
   ao dia UTC da migração. O consumo diário normaliza no dia seguinte.
@@ -58,7 +57,7 @@ Em VIARIA/Ok, dados contém code/routes/waypoints para o validador já existente
 do frontend. Retry-After também é enviado no cabeçalho quando positivo.
 LOCAL nunca oferece geometria inventada; cliente deve manter roteiro oficial,
 orientação local e geometria anterior somente se válida para a revisão.
-Orcamento: não repetir automaticamente. Limite/EmCurso: aguardar prazo.
+Orcamento: teto da viagem, não repetir automaticamente. OrcamentoGlobal: limite diário/mensal compartilhado, aguardar e tentar novamente com backoff; não marca a viagem como esgotada. Limite/EmCurso: aguardar prazo.
 NoRoute/NoSegment: alternativa explícita pode consumir mais uma reserva.
 Rejeições de autorização, entrada inválida e revisão antiga não consomem cota.
 Não registrar URL externa, token, coordenadas, resposta ou mensagem de exceção.

@@ -25,11 +25,12 @@ public class EtaOperacionalService {
     public EtaIndividualDTO minha(Viagem viagem,Usuario usuario,PosicaoDTO fix){
         if(!"PASSAGEIRO".equals(usuario.getTipo())||!"ATUALIZADA".equals(fix.estado()))return null;
         var o=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,viagem.getId()).orElse(null);
-        return o==null?null:estimativas(o,fix).get(usuario.getId());
+        return o==null?null:calcular(o,fix,usuario.getId()).get(usuario.getId());
     }
     /** Batch interno: um snapshot de roteiro e estados, sem consultas por passageiro. */
     @Transactional(propagation=Propagation.MANDATORY,readOnly=true)
-    public Map<Long,EtaIndividualDTO> estimativas(OperacaoViagem o,PosicaoDTO fix){
+    public Map<Long,EtaIndividualDTO> estimativas(OperacaoViagem o,PosicaoDTO fix){return calcular(o,fix,null);}
+    private Map<Long,EtaIndividualDTO> calcular(OperacaoViagem o,PosicaoDTO fix,Long somente){
         if(o.viagem==null||o.viagem.getTurma().isExcluido()||!"EM_ANDAMENTO".equals(o.viagem.getStatus())||
             !"ATUALIZADA".equals(fix.estado())||o.getRoteiroEfetivo()==null)return Map.of();
         var viagem=o.viagem;
@@ -52,7 +53,7 @@ public class EtaOperacionalService {
         int ultima=resolvidas.isEmpty()?-1:resolvidas.last();
         var resultado=new HashMap<Long,EtaIndividualDTO>();
         for(var proprio:rs){
-            if(!ativo(proprio.getEstado()))continue;
+            if(!ativo(proprio.getEstado())||(somente!=null&&!somente.equals(proprio.getAlunoId())))continue;
             boolean destino=!voltaPrivada&&proprio.getEstado()==EstadoOperacional.EMBARCADO;
             int alvo=destino?pontos.size()-1:proprio.getOrdem();
             if(alvo<=ultima&&!destino)continue;

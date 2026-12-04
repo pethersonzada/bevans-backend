@@ -23,6 +23,11 @@ public class PosicaoViagemService {
     private final EntityManager em;
     private final Clock clock;
     private final FiltroGpsViagem filtroGps = new FiltroGpsViagem();
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
+    // Somente a rejeição física pode confirmar a transação do contador sem gravar GPS.
+    static final class GpsRejeitado extends ResponseStatusException {
+        GpsRejeitado(String motivo) { super(HttpStatus.UNPROCESSABLE_ENTITY,motivo); }
+    }
     public PosicaoViagemService(ViagemRepository viagens,UsuarioRepository usuarios,
             AlunoTurmaRepository vinculos,PosicaoViagemRepository posicoes,EntityManager em,Clock clock){
         this.viagens=viagens;this.usuarios=usuarios;this.vinculos=vinculos;
@@ -41,7 +46,7 @@ public class PosicaoViagemService {
             throw new AccessDeniedException("Passageiro sem autorização nesta viagem.");
     }
     private boolean ativo(Viagem v){return "EM_ANDAMENTO".equals(v.getStatus());}
-    @Transactional
+    @Transactional(noRollbackFor = GpsRejeitado.class)
     public PosicaoDTO enviar(Long id,String uid,PosicaoRequest d){
         Viagem v = viagem(id);
         Usuario motorista = usuario(uid);
@@ -54,8 +59,15 @@ public class PosicaoViagemService {
         if(!ativo(v))throw new ResponseStatusException(HttpStatus.CONFLICT,"Viagem encerrada.");
         PosicaoViagem p=posicoes.findById(id).orElseGet(PosicaoViagem::new);
         var amostra=RegrasGps.validar(d,p,v.getIniciadaEm(),clock);
-        filtroGps.exigirAceitavel(id,p,amostra);
-        if(amostra.nova()){p.atualizar(id,amostra.dados(),amostra.recebida());posicoes.saveAndFlush(p);if(eventos!=null)eventos.publishEvent(new EventosDeViagem.Gps(TipoOperacao.VIAGEM,id));}
+        try { filtroGps.exigirAceitavel(id,p,amostra); }
+        catch (ResponseStatusException e) {
+            if (e.getStatusCode().value() != 422) throw e;
+            if (telemetria != null) telemetria.rejeitar(v,amostra.recebida());
+            throw new GpsRejeitado(e.getReason());
+        }
+        if(amostra.nova()){
+            if (telemetria != null) telemetria.aceitar(v,p,amostra);
+            p.atualizar(id,amostra.dados(),amostra.recebida());posicoes.saveAndFlush(p);if(eventos!=null)eventos.publishEvent(new EventosDeViagem.Gps(TipoOperacao.VIAGEM,id));}
         return dto(v,p);
     }
     @Transactional(readOnly=true)

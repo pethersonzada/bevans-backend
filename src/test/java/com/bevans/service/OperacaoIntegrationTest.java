@@ -117,6 +117,30 @@ class OperacaoIntegrationTest {
         distribuir();
         assertEquals(1,notificacoes.listar(uid,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_APROVADA")).count());
     }
+    @Test void embarqueTardioEInicioVoltaNaoAvisamAusenteAteAprovacao(){
+        var c=cenario();var b=passageiroAdicional(c,-8.17);var x=ausenteParaInsercao(c,-8.20);
+        Long id=iniciar(c,"VOLTA");String dono=c.dono().getFirebaseUid(),uid=x.getFirebaseUid();
+        distribuir();
+        assertTrue(notificacoes.listar(b.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VIAGEM_INICIADA")&&n.mensagem().contains("volta")));
+        assertTrue(notificacoes.listar(uid,0,50).isEmpty());
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(x.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,uid,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_EMBARQUE_TARDIO")).count());
+        assertTrue(notificacoes.listar(uid,0,50).isEmpty());
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(false));
+        distribuir();
+        assertEquals(1,notificacoes.listar(uid,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_RECUSADA")).count());
+    }
+    @Test void envioReservadoRevalidaVinculoAntesDeChamarFirebase(){
+        var c=cenario();Long id=iniciar(c,"IDA");
+        var d=dispositivos.registrar(c.aluno().getFirebaseUid(),new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),"token-local-"+UUID.randomUUID(),true));
+        distribuir();var pedido=pushes.reservar();assertNotNull(pedido);assertTrue(pushes.confirmarEnvio(pedido));
+        var v=vinculos.findByTurmaIdAndAlunoId(c.turma().getId(),c.aluno().getId()).orElseThrow();
+        v.setStatus("REJEITADO");vinculos.saveAndFlush(v);
+        assertFalse(pushes.confirmarEnvio(pedido));assertEquals("CANCELADA",entregaRepo.findById(pedido.entrega()).orElseThrow().estado);
+        dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());
+    }
     @Test void lembreteDestinoSoAposQuinzeMinutosContinuosSemRepetir(){
         var c=cenario();Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
         for(int i=0;i<=181;i++){

@@ -442,12 +442,14 @@ public class OperacaoService {
         registros.flush();publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_INICIADA","CICLO:"+o.id+":INICIADA"));
     }
 
-    record CoordenadaMapbox(double latitude,double longitude){}
+    record CoordenadaMapbox(double latitude,double longitude){
+        @Override public String toString(){return "CoordenadaMapbox[dados privados]";}
+    }
     record ReservaMapbox(long revisao,long consultas,List<CoordenadaMapbox> pontos,double precisao,boolean origemGps){
         @Override public String toString(){return "ReservaMapbox[dados privados]";}
     }
     // Validação e reserva em transação curta; nunca faz HTTP sob o lock.
-    @Transactional
+    @Transactional(timeout=5)
     public ReservaMapbox reservarMapbox(Long ref,String uid,long revisao,int inicio,int fim,boolean habilitado){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
         var turma=o.viagem.getTurma();

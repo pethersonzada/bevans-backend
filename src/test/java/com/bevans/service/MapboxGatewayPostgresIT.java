@@ -93,6 +93,8 @@ class MapboxGatewayPostgresIT {
             clock.avancar(86400);
             assertEquals(1L,tx.<Long>execute(s->reiniciado.reservarNavegacao(3L)).longValue());
             assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(s->reiniciado.reservarDirectionsVolta(10)));
+            // Isola a suspensão do provedor do cooldown da reserva anterior.
+            clock.avancar(15);
             tx.executeWithoutResult(s->reiniciado.suspender("DIRECTIONS","90"));
             var novo=new OrcamentoMatrizViaria(jdbc,clock,20,80);
             var bloqueio=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->novo.reservarNavegacao(3L)));

@@ -23,6 +23,7 @@ public class PosicaoViagemService {
     private final EntityManager em;
     private final Clock clock;
     private final FiltroGpsViagem filtroGps = new FiltroGpsViagem();
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private EtaOperacionalService etaOperacional;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
     // Somente a rejeição física pode confirmar a transação do contador sem gravar GPS.
     static final class GpsRejeitado extends ResponseStatusException {
@@ -72,6 +73,17 @@ public class PosicaoViagemService {
     }
     @Transactional(readOnly=true)
     public PosicaoDTO consultar(Long id,String uid){Viagem v=viagem(id);leitor(v,usuario(uid));return dto(v,posicoes.findById(id).orElse(null));}
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public RadarViagemDTO radar(Long id,String uid){
+        var v=viagem(id);var u=usuario(uid);leitor(v,u);
+        var p=dto(v,posicoes.findById(id).orElse(null));
+        return RadarViagemDTO.de(p,etaOperacional==null?null:etaOperacional.minha(v,u,p));
+    }
+    /** Heartbeat verifica acesso e ciclo, sem recalcular ETA ou ler a posição. */
+    @Transactional(readOnly=true)
+    public boolean revalidarRadar(Long id,String uid){
+        var v=viagem(id);leitor(v,usuario(uid));return ativo(v);
+    }
     private PosicaoDTO dto(Viagem v,PosicaoViagem p){
         String estado=RegrasGps.estado(ativo(v),p,clock);
         boolean atual="ATUALIZADA".equals(estado);

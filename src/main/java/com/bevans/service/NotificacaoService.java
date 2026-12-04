@@ -60,7 +60,7 @@ public class NotificacaoService {
         if(outbox.existsByChave(evento.chave()))return;
         if((evento.usuarioId()==null)==(evento.inscricaoId()==null))throw new IllegalArgumentException("Destinatário único obrigatório");
         var o=new OutboxNotificacao();o.chave=evento.chave();o.tipo=evento.tipo();o.contextoTipo=evento.contextoTipo();o.contextoId=evento.contextoId();
-        o.usuarioId=evento.usuarioId();o.inscricaoId=evento.inscricaoId();o.criadaEm=clock.instant();o.proximaTentativa=o.criadaEm;outbox.save(o);
+        o.mensagem=evento.mensagem();o.usuarioId=evento.usuarioId();o.inscricaoId=evento.inscricaoId();o.criadaEm=clock.instant();o.proximaTentativa=o.criadaEm;outbox.save(o);
     }
     /** Bloqueio pessimista e distribuição atômica: falha reverte tanto inbox quanto consumo. */
     @Transactional
@@ -74,6 +74,7 @@ public class NotificacaoService {
         }
         if(ContextoProximidadeService.TIPOS.contains(evento.tipo)&&!proximidade.valido(evento.operacaoId,evento.registroId,evento.tipo,evento.criadaEm)){evento.estado="DESCARTADA";return;}
         OperacaoViagem op=operacoes.findById(evento.operacaoId).orElseThrow();
+        if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!Objects.equals(op.motorista.getId(),op.viagem.getTurma().getMotorista().getId()))){evento.estado="DESCARTADA";return;}
         if(evento.usuarioId!=null){salvar(evento,op,evento.usuarioId,null,agora);evento.estado="PROCESSADA";return;}
         var participantes=registros.resumos(op.id);
         Set<Long> aprovados=op.viagem==null?Set.of():new HashSet<>(vinculos.idsAprovados(op.viagem.getTurma().getId()));
@@ -100,7 +101,7 @@ public class NotificacaoService {
         if(notificacoes.existsByChave(chave))return;
         Notificacao n=new Notificacao();n.chave=chave;n.tipo=e.tipo;n.usuarioId=usuario;n.inscricaoId=inscricao;
         n.operacaoId=op==null?null:op.id;n.registroId=e.registroId;n.contextoTipo=op==null?e.contextoTipo:op.tipo==TipoOperacao.EXCURSAO?"EXECUCAO_EXCURSAO":op.tipo.name();n.contextoId=op==null?e.contextoId:op.referenciaId;
-        n.titulo="Atualização da viagem";n.mensagem=mensagem(e.tipo);n.criadaEm=e.criadaEm;notificacoes.save(n);
+        n.titulo="Atualização da viagem";n.mensagem=e.mensagem!=null?e.mensagem:"VIAGEM_INICIADA".equals(e.tipo)&&op!=null&&op.viagem!=null?"A viagem de "+("IDA".equals(op.sentido)?"ida":"volta")+" foi iniciada.":mensagem(e.tipo);n.criadaEm=e.criadaEm;notificacoes.save(n);
         if(usuario!=null&&preferencias.findById(usuario).map(p->p.pushOperacional).orElse(true)){
             for(var dispositivo:dispositivos.findByUsuarioIdAndAtivoTrue(usuario)){
                 var entrega=new EntregaPush();entrega.notificacao=n;entrega.dispositivo=dispositivo;entrega.proximaTentativa=agora;entregas.save(entrega);
@@ -108,6 +109,12 @@ public class NotificacaoService {
         }
     }
     private String mensagem(String tipo){return switch(tipo){
+        case "ALTERACAO_EMBARQUE_TARDIO"->"Um passageiro solicitou embarque tardio. Consulte os pedidos da viagem.";
+        case "ALTERACAO_ENDERECO"->"Um passageiro solicitou mudança de endereço. Consulte os pedidos da viagem.";
+        case "ALTERACAO_CANCELAMENTO"->"Um passageiro solicitou cancelamento de última hora. Consulte os pedidos da viagem.";
+        case "ALTERACAO_APROVADA"->"Sua solicitação de alteração da viagem foi aprovada.";
+        case "ALTERACAO_RECUSADA"->"Sua solicitação de alteração da viagem foi recusada.";
+        case "LEMBRETE_ENCERRAMENTO"->"A van está parada próxima ao destino há mais de 15 minutos. Confira se pode encerrar a viagem.";
         case "VIAGEM_INICIADA"->"A viagem foi iniciada.";
         case "VIAGEM_FINALIZADA"->"A viagem foi finalizada.";
         case "VIAGEM_CANCELADA"->"A viagem foi cancelada.";
@@ -124,7 +131,7 @@ public class NotificacaoService {
         case "TRAJETO_ALTERADO"->"O trajeto foi alterado. Consulte os detalhes atualizados.";
         case "PASSAGEIROS_AGUARDANDO"->"Existem passageiros aguardando embarque.";
         case "TODOS_EMBARCARAM"->"Todos os passageiros esperados tiveram embarque confirmado.";
-        case "VAN_APROXIMANDO"->"A van está próxima do seu ponto. Consulte o acompanhamento autorizado.";
+        case "VAN_APROXIMANDO"->"A van se aproxima do seu ponto. Confira a previsão atualizada no radar.";
         case "VOCE_E_PROXIMO"->"Seu ponto está na próxima ordem de embarque.";
         case "VAN_CHEGOU"->"Uma posição recente da van foi registrada junto ao seu ponto. Confirme o embarque ao entrar.";
         default->"O estado operacional foi atualizado. Consulte os detalhes autorizados no aplicativo.";

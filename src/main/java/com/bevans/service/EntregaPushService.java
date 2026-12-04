@@ -31,7 +31,17 @@ public class EntregaPushService {
         if(ContextoProximidadeService.TIPOS.contains(n.tipo)&&!proximidade.valido(n.operacaoId,n.registroId,n.tipo,n.criadaEm))return false;
         if(n.operacaoId==null)return autorizacao.direto(n.contextoTipo,n.contextoId,n.tipo,n.usuarioId,null);
         var op=operacoes.findById(n.operacaoId).orElseThrow();
+        if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!op.motorista.getId().equals(op.viagem.getTurma().getMotorista().getId())))return false;
         return op.motorista.getId().equals(d.usuarioId)||(op.viagem!=null&&vinculos.existsByTurmaIdAndAlunoIdAndStatus(op.viagem.getTurma().getId(),d.usuarioId,"APROVADO"));
+    }
+    /** Segunda barreira imediatamente antes do envio, sem manter lock durante HTTP. */
+    @Transactional public boolean confirmarEnvio(Pedido p){
+        var e=entregas.lockById(p.entrega()).orElse(null);if(e==null)return false;em.refresh(e);
+        if(!"ENVIANDO".equals(e.estado)||e.tentativas!=p.tentativa())return false;
+        em.refresh(e.dispositivo);
+        if(!autorizada(e)){e.estado="CANCELADA";e.resultado="SEM_AUTORIZACAO";return false;}
+        if(!e.dispositivo.tokenHash.equals(p.hash())){e.estado="PENDENTE";e.proximaTentativa=clock.instant();return false;}
+        return true;
     }
     @Transactional public void concluir(Pedido p,PushGateway.Resultado resultado){
         var e=entregas.lockById(p.entrega()).orElseThrow();em.refresh(e);

@@ -17,7 +17,7 @@ public class NotificacaoWorker {
         for(int i=0;i<10;i++){
             var pedido=entregas.reservar();if(pedido==null)break;
             PushGateway.Resultado resultado;
-            try{resultado=gateway.enviar(pedido.token(),pedido.notificacao(),pedido.titulo(),pedido.mensagem());}catch(RuntimeException e){resultado=PushGateway.Resultado.TRANSITORIO;}
+            try{if(!entregas.confirmarEnvio(pedido))continue;resultado=gateway.enviar(pedido.token(),pedido.notificacao(),pedido.titulo(),pedido.mensagem());}catch(RuntimeException e){resultado=PushGateway.Resultado.TRANSITORIO;}
             entregas.concluir(pedido,resultado);
         }
     }

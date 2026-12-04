@@ -12,6 +12,10 @@ public class FirebasePushGateway implements PushGateway {
         try{
             FirebaseMessaging.getInstance().send(Message.builder().setToken(token)
                 .setNotification(Notification.builder().setTitle(titulo).setBody(mensagem).build())
+                .setAndroidConfig(AndroidConfig.builder().setTtl(60000).setNotification(AndroidNotification.builder()
+                    .setTag("bevans-"+id).setVisibility(AndroidNotification.Visibility.PRIVATE).build()).build())
+                .setApnsConfig(ApnsConfig.builder().putHeader("apns-collapse-id","bevans-"+id)
+                    .putHeader("apns-expiration",Long.toString(java.time.Instant.now().plusSeconds(60).getEpochSecond())).build())
                 .putData("notificacaoId",id.toString()).build());
             return Resultado.ENVIADO;
         }catch(FirebaseMessagingException e){

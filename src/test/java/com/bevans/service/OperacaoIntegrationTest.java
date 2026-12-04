@@ -42,6 +42,7 @@ class OperacaoIntegrationTest {
     @Autowired NotificacaoInscricaoService avisosWeb;
     @Autowired PosicaoExcursaoService gpsExcursao;@Autowired PosicaoExecucaoExcursaoRepository posicoesExcursao;
     @Autowired CredencialInscricaoExcursaoRepository credenciaisInscricao;
+    @Autowired TelemetriaViagemRepository telemetrias;
     @Autowired PosicaoViagemService gpsViagem;@Autowired ContextoProximidadeService contextoProximidade;
     @Autowired CancelamentoViagemService cancelamentoViagem;@Autowired TurmaService turmaService;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;
@@ -69,6 +70,39 @@ class OperacaoIntegrationTest {
     }
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
+
+    @Test void telemetriaOriginalImutavelRevisaoECancelamentoAtomico(){
+        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var original=telemetrias.findById(id).orElseThrow();
+        assertTrue(original.getDistanciaPrevistaMetros()>0);
+        assertTrue(original.getDuracaoPrevistaSegundos()>0);
+        assertEquals("GEODESICA_LOCAL_V1",original.getFonteEstimativa());
+        assertEquals(0L,original.getConsultasDirectionsPlanejamento());
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("telemetria-parado",-8.05,-35.05,clock.instant(),5.0,0.0));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        var revisada=telemetrias.findById(id).orElseThrow();
+        assertEquals(original.getDistanciaPrevistaMetros(),revisada.getDistanciaPrevistaMetros());
+        assertEquals(original.getDuracaoPrevistaSegundos(),revisada.getDuracaoPrevistaSegundos());
+        assertEquals(1,revisada.getRevisoesRoteiro());assertNotNull(revisada.getDistanciaRevisadaMetros());
+        assertNotNull(revisada.getDuracaoRevisadaSegundos());
+        var reg=service.minha(id,aluno);
+        service.alterarDono(TipoOperacao.VIAGEM,id,reg.id(),dono,estado(EstadoOperacional.EMBARCADO,reg.versao()));
+        assertThrows(ResponseStatusException.class,()->cancelamentoViagem.cancelar(id,dono));
+        assertNull(telemetrias.findById(id).orElseThrow().getFinalizadaEm());
+        var embarcado=service.minha(id,aluno);
+        service.alterarDono(TipoOperacao.VIAGEM,id,reg.id(),dono,estado(EstadoOperacional.DESEMBARCADO,embarcado.versao()));
+        ((Relogio)clock).agora=clock.instant().plusSeconds(20);
+        cancelamentoViagem.cancelar(id,dono);
+        var fim=telemetrias.findById(id).orElseThrow();
+        assertEquals("CANCELADA",fim.getEstadoFinal());assertEquals(20,fim.getDuracaoRealSegundos(),0.01);
+        assertEquals(1,fim.getAmostrasAceitas());assertEquals(20,fim.getTempoSemGpsSegundos(),0.01);
+        assertNull(gpsViagem.consultar(id,aluno).latitude());
+        ((Relogio)clock).agora=clock.instant().plusSeconds(5);cancelamentoViagem.cancelar(id,dono);
+        assertEquals(fim.getFinalizadaEm(),telemetrias.findById(id).orElseThrow().getFinalizadaEm());
+    }
 
     @Test void pedidoAtivoExigeMotoristaParadoEAtualizaSnapshotEPresencaSemAlterarOriginal(){
         var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();

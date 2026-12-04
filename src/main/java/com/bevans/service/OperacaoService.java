@@ -264,6 +264,7 @@ public class OperacaoService {
         var nova = SequenciaOperacional.aplicar(pontos, pedido.chaves(), fixasAtivas(o, pontos, rs));
         if (!SequenciaOperacional.chaves(pontos).equals(pedido.chaves())) {
             o.revisarOrdem(jsonOrdem(nova));
+            publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
             if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),nova,clock.instant());
             var indice = new HashMap<Long,Integer>();
             for (int i = 0; i < nova.size(); i++) {
@@ -679,6 +680,7 @@ public class OperacaoService {
         r.revogado=true;r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
         for(var outroRegistro:rs)if(outroRegistro.ordem>ordem)outroRegistro.ordem--;
         o.revisarOrdem(jsonOrdem(pontos));
+        publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
         if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
         presencas.save(p);registros.flush();operacoes.flush();
     }
@@ -856,6 +858,7 @@ public class OperacaoService {
         if(d.estado()==EstadoOperacional.DESEMBARCADO&&r.estado!=EstadoOperacional.EMBARCADO&&!desembarqueDireto)throw conflito("Desembarque exige embarque válido anterior.");
         var anterior=r.estado;r.estado=d.estado();r.autor=autor;r.origem=origem;r.atualizadoEm=clock.instant();registros.saveAndFlush(r);
         var e=new EventoOperacional();e.registro=r;e.anterior=anterior;e.novo=r.estado;e.autor=autor;e.origem=origem;e.criadoEm=r.atualizadoEm;e.correcao=corrigir;e.motivo=corrigir?d.motivo().trim():null;e.versaoRegistro=r.versao;eventos.saveAndFlush(e);
+        if(o.tipo==TipoOperacao.VIAGEM)publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,r.id,corrigir?"ESTADO_CORRIGIDO":r.estado==EstadoOperacional.EMBARCADO?"EMBARQUE_CONFIRMADO":r.estado==EstadoOperacional.DESEMBARCADO?"DESEMBARQUE_CONFIRMADO":"NAO_EMBARCOU","REGISTRO:"+r.id+":"+r.versao));return dto(r);
     }
     @Transactional(readOnly=true) public List<OperacaoDTO.Evento> historico(TipoOperacao tipo,Long ref,Long registro,String uid){var o=buscar(tipo,ref);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return historico(r);}

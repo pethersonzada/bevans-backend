@@ -50,27 +50,31 @@ class MapboxGatewayPostgresIT {
                 assertNotEquals(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS));
             }
             var reiniciado=new OrcamentoMatrizViaria(jdbc,clock,20,80);
-            for(long n=2;n<=48;n++){
+            for(long n=2;n<=100;n++){
                 clock.avancar(15);
                 assertEquals(n,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
+                if(n==48||n==99){
+                    var espera=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->reiniciado.reservarNavegacao(1L)));
+                    assertEquals("EmCurso",espera.codigo());assertEquals(15L,espera.espera());
+                }
             }
             clock.avancar(15);
             assertEquals("Orcamento",assertThrows(OrcamentoMatrizViaria.Indisponivel.class,
                 ()->tx.execute(s->reiniciado.reservarNavegacao(1L))).codigo());
-            assertEquals(48L,jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=1",Long.class));
-            assertEquals(48L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2026-12-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
-            ReflectionTestUtils.setField(reiniciado,"directionsViagem",60L);
-            assertEquals(49L,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
-            ReflectionTestUtils.setField(reiniciado,"directionsDia",50L);
-            ReflectionTestUtils.setField(reiniciado,"directionsMes",51L);
+            assertEquals(100L,jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=1",Long.class));
+            assertEquals(100L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2026-12-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
+            ReflectionTestUtils.setField(reiniciado,"directionsViagem",120L);
+            assertEquals(101L,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
+            ReflectionTestUtils.setField(reiniciado,"directionsDia",102L);
+            ReflectionTestUtils.setField(reiniciado,"directionsMes",103L);
             tx.executeWithoutResult(s->reiniciado.reservarDirectionsIda(10));
             assertEquals("OrcamentoGlobal",assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->reiniciado.reservarNavegacao(2L))).codigo());
             assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM mapbox_navegacao WHERE viagem_id=2",Long.class));
-            assertEquals(50L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2026-12-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
+            assertEquals(102L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2026-12-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
             clock.avancar(86400);
             assertEquals(1L,tx.<Long>execute(s->reiniciado.reservarNavegacao(2L)).longValue());
             assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(s->reiniciado.reservarDirectionsVolta(10)));
-            ReflectionTestUtils.setField(reiniciado,"directionsMes",100L);
+            ReflectionTestUtils.setField(reiniciado,"directionsMes",200L);
             tx.executeWithoutResult(s->reiniciado.suspender("DIRECTIONS","90"));
             var novo=new OrcamentoMatrizViaria(jdbc,clock,20,80);
             var bloqueio=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->novo.reservarNavegacao(3L)));

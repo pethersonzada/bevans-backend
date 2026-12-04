@@ -30,7 +30,7 @@ public class PosicaoStreamService {
         final BooleanSupplier revalidar;
         final AtomicInteger pendencias=new AtomicInteger();
         final AtomicBoolean emFila=new AtomicBoolean();
-        volatile Instant expiraGps;
+        final AtomicReference<Instant> expiraGps=new AtomicReference<>();
         Atualizacao ultima;
         Canal(String principal,Long viagem,Instant expira,SseEmitter emitter,Supplier<Atualizacao> consultar,BooleanSupplier revalidar){
             this.principal=principal;this.viagem=viagem;this.expira=expira;this.emitter=emitter;
@@ -107,11 +107,13 @@ public class PosicaoStreamService {
     private void transmitir(UUID id,Canal c,Atualizacao d,boolean forcar) throws java.io.IOException{
         if(canais.get(id)!=c)return;
         if(!clock.instant().isBefore(c.expira)){fechar(id);return;}
+        if(d.dados() instanceof RadarViagemDTO p&&p.expiraEm()!=null&&!clock.instant().isBefore(p.expiraEm()))
+            d=new Atualizacao("DESATUALIZADA",p.expirado());
         if(forcar||!Objects.equals(c.ultima,d)){
             c.emitter.send(SseEmitter.event().name("localizacao").reconnectTime(10000).data(d.dados()));
         }
         c.ultima=d;
-        c.expiraGps=d.dados() instanceof RadarViagemDTO p?p.expiraEm():null;
+        c.expiraGps.set(d.dados() instanceof RadarViagemDTO p?p.expiraEm():null);
         if("FINALIZADA".equals(d.estado()))fechar(id);
     }
     private void solicitar(UUID id,Canal c,int tipo){
@@ -138,6 +140,11 @@ public class PosicaoStreamService {
                 if((tipos&HEARTBEAT)!=0&&canais.get(id)==c)
                     c.emitter.send(SseEmitter.event().comment("heartbeat"));
             }
+        }catch(org.springframework.security.access.AccessDeniedException ex){
+            try{
+                if(c.viagem!=null&&canais.get(id)==c&&clock.instant().isBefore(c.expira))
+                    c.emitter.send(SseEmitter.event().name("localizacao").data(RadarViagemDTO.semAcesso(c.viagem)));
+            }catch(Exception ignorado){}finally{fechar(id);}
         }catch(Exception ex){fechar(id);}
         finally{
             c.emFila.set(false);
@@ -164,9 +171,9 @@ public class PosicaoStreamService {
         Instant agora=clock.instant();
         canais.forEach((id,c)->{
             if(!agora.isBefore(c.expira)){fechar(id);return;}
-            var gps=c.expiraGps;
-            if(gps!=null&&!agora.isBefore(gps)){
-                c.expiraGps=null;solicitar(id,c,DADOS);
+            var gps=c.expiraGps.get();
+            if(gps!=null&&!agora.isBefore(gps)&&c.expiraGps.compareAndSet(gps,null)){
+                solicitar(id,c,DADOS);
             }
         });
     }

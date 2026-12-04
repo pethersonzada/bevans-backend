@@ -64,6 +64,7 @@ class RefinamentoIda {
             for (var ordem : candidatas) {
                 restante(prazo);
                 orcamento.reservarDirectionsIda(limiteMensal);
+                ContagemDirectionsPlanejamento.registrar();
                 consultas++;
                 medidas.add(consultar(lat, lon, ordem, prazo));
                 // A primeira alternativa é a menor distância na Matrix.

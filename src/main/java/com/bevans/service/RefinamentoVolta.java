@@ -94,6 +94,7 @@ class RefinamentoVolta {
         var futuro = http.sendAsync(req, HttpResponse.BodyHandlers.ofString());
         try {
             var resp = futuro.get(Math.min(ns, restante(prazo)), TimeUnit.NANOSECONDS);
+            if (resp.statusCode() == 429) orcamento.suspender("DIRECTIONS",resp.headers().firstValue("Retry-After").orElse(""));
             if (resp.statusCode() != 200) throw new IllegalStateException("Directions indisponível.");
             return interpretar(json.readTree(resp.body()), ordem.length);
         } finally {

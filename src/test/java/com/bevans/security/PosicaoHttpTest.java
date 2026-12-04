@@ -24,6 +24,7 @@ class PosicaoHttpTest extends BaseAutorizacaoHttpTest {
     @MockBean PosicaoStreamService streams;
     @Test void semTokenOuTokenEmQueryNaoLeLocalizacao() throws Exception {
         mvc.perform(get("/viagens/1/localizacao")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/viagens/1/radar")).andExpect(status().isUnauthorized());
         mvc.perform(get("/viagens/1/localizacao/eventos").param("token","segredo")).andExpect(status().isUnauthorized());
         verifyNoInteractions(gps,streams);
     }
@@ -41,6 +42,22 @@ class PosicaoHttpTest extends BaseAutorizacaoHttpTest {
             mvc.perform(get("/viagens/1/localizacao").header("Authorization","Bearer valido"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.latitude").doesNotExist());
         }
+    }
+    @Test void radarUsaTitularDoTokenESemCache() throws Exception {
+        var agora=Instant.parse("2026-12-04T12:00:00Z");
+        var p=new PosicaoDTO(1L,"ATUALIZADA",-8.0,-35.0,agora,agora,5.0,10.0,10);
+        var eta=new com.bevans.dto.EtaIndividualDTO(1,400,60,120,"MEDIA",2,agora,"EMBARQUE");
+        when(streams.radar(1L,"uid")).thenReturn(com.bevans.dto.RadarViagemDTO.de(p,eta));
+        when(streams.radar(2L,"uid")).thenThrow(new AccessDeniedException("Sem vínculo"));
+        try(var ignored=firebase("valido","uid")){
+            mvc.perform(get("/viagens/1/radar").param("usuarioId","99").header("Authorization","Bearer valido"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.eta.paradasAntes").value(1)).andExpect(jsonPath("$.eta.ordemRevisao").value(2))
+                .andExpect(jsonPath("$.roteiro").doesNotExist()).andExpect(jsonPath("$.eta.passageiros").doesNotExist());
+            mvc.perform(get("/viagens/2/radar").header("Authorization","Bearer valido"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.eta").doesNotExist());
+        }
+        verify(streams).radar(1L,"uid");verify(streams).radar(2L,"uid");
     }
     @Test void sseUsaExpiracaoVerificadaPeloFirebaseESemBufferDoProxy() throws Exception {
         FirebaseAuth auth=mock(FirebaseAuth.class);FirebaseToken token=mock(FirebaseToken.class);

@@ -59,7 +59,10 @@ public class MapboxGateway {
                 }
                 url+="&access_token="+URLEncoder.encode(token,StandardCharsets.UTF_8);
                 var req=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8)).GET().build();
-                var resp=http.send(req,HttpResponse.BodyHandlers.ofString());
+                var futuro=http.sendAsync(req,HttpResponse.BodyHandlers.ofString());
+                HttpResponse<String> resp;
+                try{resp=futuro.get(8,java.util.concurrent.TimeUnit.SECONDS);}
+                finally{if(!futuro.isDone())futuro.cancel(true);}
                 if(resp.statusCode()==429){
                     orcamento.suspender("DIRECTIONS",resp.headers().firstValue("Retry-After").orElse(""));
                     return local("Limite",revisao,reserva.consultas(),Math.max(15,orcamento.segundosSuspensao("DIRECTIONS")));

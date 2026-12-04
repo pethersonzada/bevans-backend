@@ -33,6 +33,7 @@ public class OperacaoService {
     @org.springframework.beans.factory.annotation.Autowired private PosicaoViagemService gpsViagem;
     @org.springframework.beans.factory.annotation.Autowired private PlanejamentoLogistico planejamento;
     @org.springframework.beans.factory.annotation.Autowired private RoteiroPublicoOperacional roteiroPublico;
+    @org.springframework.beans.factory.annotation.Autowired private OrcamentoMatrizViaria orcamentoMapbox;
 
     record EntradaPlano(List<PontoColetaPrivadaDTO> pontos, OrcamentoMatrizViaria.Modalidade modalidade) {}
 
@@ -441,6 +442,48 @@ public class OperacaoService {
         registros.flush();publisher.publishEvent(new EventosDeViagem.Operacao(o.id,null,"VIAGEM_INICIADA","CICLO:"+o.id+":INICIADA"));
     }
 
+    record CoordenadaMapbox(double latitude,double longitude){}
+    record ReservaMapbox(long revisao,long consultas,List<CoordenadaMapbox> pontos,double precisao,boolean origemGps){
+        @Override public String toString(){return "ReservaMapbox[dados privados]";}
+    }
+    // Validação e reserva em transação curta; nunca faz HTTP sob o lock.
+    @Transactional
+    public ReservaMapbox reservarMapbox(Long ref,String uid,long revisao,int inicio,int fim,boolean habilitado){
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        var turma=o.viagem.getTurma();
+        if(turma.isExcluido()||!turma.getMotorista().getId().equals(o.motorista.getId()))
+            throw new AccessDeniedException("Operação indisponível.");
+        if(!ativa(o)||revisao!=o.getOrdemRevisao())throw conflito("Viagem encerrada ou roteiro desatualizado.");
+        if(!habilitado)throw new OrcamentoMatrizViaria.Indisponivel("Desativado",0);
+        var pontos=lerRoteiro(o.getRoteiroEfetivo());
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        // Não permite solicitar um trecho já resolvido. Para rota fixa,
+        // pontos sem passageiros continuam disponíveis no sufixo oficial.
+        int ultimaResolvida=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU||
+            r.estado==EstadoOperacional.DESEMBARCADO||
+            ("IDA".equals(o.sentido)&&r.estado==EstadoOperacional.EMBARCADO))
+            .mapToInt(r->r.ordem).max().orElse(0);
+        int primeiro=Math.min(ultimaResolvida+1,pontos.size()-1);
+        if(inicio<primeiro||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
+            throw conflito("Selecione um trecho válido do roteiro restante.");
+        var fix=gpsViagem.consultar(ref,uid);
+        if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||
+            fix.precisao()==null||fix.precisao()>35)
+            throw new OrcamentoMatrizViaria.Indisponivel("SemGps",0);
+        var coords=new ArrayList<CoordenadaMapbox>();
+        boolean gps=inicio==primeiro;
+        if(gps)coords.add(new CoordenadaMapbox(fix.latitude(),fix.longitude()));
+        else{
+            var anterior=pontos.get(inicio-1);
+            coords.add(new CoordenadaMapbox(anterior.latitude(),anterior.longitude()));
+        }
+        for(int i=inicio;i<=fim;i++){
+            var p=pontos.get(i);coords.add(new CoordenadaMapbox(p.latitude(),p.longitude()));
+        }
+        long consultas=orcamentoMapbox.reservarNavegacao(ref);
+        if(telemetria!=null)telemetria.registrarDirections(o.viagem,clock.instant(),consultas);
+        return new ReservaMapbox(revisao,consultas,List.copyOf(coords),fix.precisao(),gps);
+    }
     @Transactional(readOnly=true) public List<PontoColetaPrivadaDTO> roteiroViagem(Long ref,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
         return lerRoteiro(o.getRoteiroEfetivo());

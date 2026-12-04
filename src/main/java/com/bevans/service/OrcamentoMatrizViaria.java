@@ -23,7 +23,7 @@ public class OrcamentoMatrizViaria {
     private final long alerta;
     @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:9000}") private long directionsMes=9000;
     @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:300}") private long directionsDia=300;
-    @Value("${APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS:48}") private long directionsViagem=48;
+    @Value("${APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS:100}") private long directionsViagem=100;
     @Value("${APP_MAPBOX_MATRIX_DAILY_ELEMENTS:3000}") private long matrixDia=3000;
 
     public static final class Indisponivel extends ResponseStatusException {
@@ -80,7 +80,8 @@ public class OrcamentoMatrizViaria {
             """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),directionsViagem,agora);
         if(valores.isEmpty()){
             Long n=jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=?",Long.class,viagem);
-            throw new Indisponivel(n!=null&&n>=directionsViagem?"Orcamento":"EmCurso",n!=null&&n>=12?0:15);
+            boolean esgotado=n!=null&&n>=directionsViagem;
+            throw new Indisponivel(esgotado?"Orcamento":"EmCurso",esgotado?0:15);
         }
         try{reservarDirectionsGlobal();}
         catch(Indisponivel e){

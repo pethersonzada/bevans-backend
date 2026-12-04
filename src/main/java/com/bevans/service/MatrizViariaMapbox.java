@@ -42,9 +42,11 @@ public class MatrizViariaMapbox {
     private final int cacheSegundos;
     private final Semaphore calculos = new Semaphore(2);
     private final AtomicLong suspensaAte = new AtomicLong(Long.MIN_VALUE);
-    private final Map<List<String>, CompletableFuture<long[][]>> emCurso = new HashMap<>();
-    private final Map<List<String>, Cache> cache = new LinkedHashMap<>(16, 0.75f, true);
-    private record Cache(long[][] custo, long ate) {}
+    private final Map<Consulta, CompletableFuture<Custos>> emCurso = new HashMap<>();
+    private final Map<Consulta, Cache> cache = new LinkedHashMap<>(16, 0.75f, true);
+    record Custos(long[][] tempos, long[][] distancias) {}
+    private record Consulta(List<String> pontos, boolean distancias) {}
+    private record Cache(Custos custo, long ate) {}
 
     @Autowired
     public MatrizViariaMapbox(@Value("${APP_MAPBOX_MATRIX_ENABLED:false}") boolean enabled,
@@ -77,6 +79,15 @@ public class MatrizViariaMapbox {
     }
 
     public long[][] calcular(double[] lats,double[] lons, Modalidade modalidade){
+        return calcular(lats, lons, modalidade, false).tempos();
+    }
+
+    Custos calcularComDistancias(double[] lats,double[] lons, Modalidade modalidade) {
+        if (lats.length > 14) throw new IllegalArgumentException("Limite de refinamento.");
+        return calcular(lats, lons, modalidade, true);
+    }
+
+    private Custos calcular(double[] lats,double[] lons, Modalidade modalidade, boolean distancias){
         if(token.isEmpty())throw indisponivel("Configure a matriz viária no servidor.");
         if(lats.length!=lons.length||lats.length<2||lats.length>LIMITE_PONTOS)throw new IllegalArgumentException("Pontos inválidos.");
         // Coordenadas idênticas (ex.: vários moradores do mesmo residencial) compartilham custo.
@@ -93,14 +104,19 @@ public class MatrizViariaMapbox {
         var posicoes = new HashMap<String, Integer>();
         for (int i = 0; i < chave.size(); i++) posicoes.put(chave.get(i), i);
         for (int i = 0; i < mapa.length; i++) mapa[i] = posicoes.get(unicos.get(mapa[i]));
-        long[][] custo = chave.size() == 1 ? new long[1][1] : obterCusto(chave, modalidade);
-        long[][] resultado=new long[lats.length][lats.length];
-        for(int i=0;i<mapa.length;i++)for(int j=0;j<mapa.length;j++)resultado[i][j]=custo[mapa[i]][mapa[j]];
+        Custos custo = chave.size() == 1 ? new Custos(new long[1][1], distancias ? new long[1][1] : null)
+                : obterCusto(new Consulta(chave, distancias), modalidade);
+        return new Custos(expandir(custo.tempos(), mapa), custo.distancias() == null ? null : expandir(custo.distancias(), mapa));
+    }
+
+    private static long[][] expandir(long[][] custo, int[] mapa) {
+        long[][] resultado = new long[mapa.length][mapa.length];
+        for (int i=0;i<mapa.length;i++) for(int j=0;j<mapa.length;j++) resultado[i][j]=custo[mapa[i]][mapa[j]];
         return resultado;
     }
 
-    private long[][] obterCusto(List<String> chave, Modalidade modalidade) {
-        CompletableFuture<long[][]> futuro;
+    private Custos obterCusto(Consulta chave, Modalidade modalidade) {
+        CompletableFuture<Custos> futuro;
         boolean lider;
         long prazo = System.nanoTime() + Duration.ofSeconds(12).toNanos();
         synchronized (emCurso) {
@@ -131,8 +147,11 @@ public class MatrizViariaMapbox {
             }
         }
         try {
-            var custo = new long[chave.size()][chave.size()];
-            preencherCusto(chave, custo, prazo, modalidade);
+            int n = chave.pontos().size();
+            var tempos = new long[n][n];
+            var distancias = chave.distancias() ? new long[n][n] : null;
+            boolean completas = preencherCusto(chave.pontos(), tempos, distancias, prazo, modalidade);
+            var custo = new Custos(tempos, completas ? distancias : null);
             synchronized (emCurso) {
                 if (cacheSegundos > 0) {
                     cache.put(chave, new Cache(custo, System.nanoTime() + TimeUnit.SECONDS.toNanos(cacheSegundos)));
@@ -155,7 +174,8 @@ public class MatrizViariaMapbox {
     private record Bloco(int linha, int coluna, int linhas, int colunas,
             CompletableFuture<HttpResponse<String>> resposta) {}
 
-    private void preencherCusto(List<String> unicos, long[][] custo, long prazo, Modalidade modalidade) {
+    private boolean preencherCusto(List<String> unicos, long[][] custo, long[][] distancias, long prazo, Modalidade modalidade) {
+        boolean completas = distancias != null;
         int n = unicos.size();
         int tamanho = n <= 25 ? n : 12;
         // Duas requisições em voo por cálculo, com o mesmo orçamento de tempo
@@ -172,7 +192,7 @@ public class MatrizViariaMapbox {
                     String src = indices(origens, pontos);
                     String dst = indices(destinos, pontos);
                     String url = "https://api.mapbox.com/directions-matrix/v1/mapbox/driving/" + String.join(";", pontos)
-                        + "?annotations=duration&sources=" + src + "&destinations=" + dst
+                        + "?annotations=" + (distancias == null ? "duration" : "duration,distance") + "&sources=" + src + "&destinations=" + dst
                         + "&access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
                     if (System.nanoTime() < suspensaAte.get()) throw indisponivel("Matriz viária em intervalo de recuperação.");
                     int elementos = origens.size() * destinos.size();
@@ -187,10 +207,11 @@ public class MatrizViariaMapbox {
                     log.debug("matrix_envio modalidade={} elementos_reservados={}", modalidade, elementos);
                     emVoo.add(new Bloco(i, j, origens.size(), destinos.size(),
                         client.sendAsync(req, HttpResponse.BodyHandlers.ofString())));
-                    if (emVoo.size() == 2) receberBloco(emVoo.removeFirst(), custo, prazo);
+                    if (emVoo.size() == 2) completas &= receberBloco(emVoo.removeFirst(), custo, distancias, prazo);
                 }
             }
-            if (!emVoo.isEmpty()) receberBloco(emVoo.removeFirst(), custo, prazo);
+            if (!emVoo.isEmpty()) completas &= receberBloco(emVoo.removeFirst(), custo, distancias, prazo);
+            return completas;
         } finally {
             emVoo.forEach(bloco -> bloco.resposta().cancel(true));
         }
@@ -206,7 +227,7 @@ public class MatrizViariaMapbox {
         return restante;
     }
 
-    private void receberBloco(Bloco bloco, long[][] custo, long prazo) {
+    private boolean receberBloco(Bloco bloco, long[][] custo, long[][] distancias, long prazo) {
         try {
             var resposta = bloco.resposta().get(tempoRestante(prazo), TimeUnit.NANOSECONDS);
             if (resposta.statusCode() != 200) {
@@ -219,9 +240,20 @@ public class MatrizViariaMapbox {
                 }
                 throw indisponivel("Serviço de matriz viária indisponível (HTTP " + resposta.statusCode() + ").");
             }
-            var parte = interpretar(json.readTree(resposta.body()), bloco.linhas(), bloco.colunas());
+            var dados = json.readTree(resposta.body());
+            var parte = interpretar(dados, bloco.linhas(), bloco.colunas());
             for (int i = 0; i < bloco.linhas(); i++) {
                 System.arraycopy(parte[i], 0, custo[bloco.linha() + i], bloco.coluna(), bloco.colunas());
+            }
+            if (distancias == null) return false;
+            try {
+                var metros = interpretarCampo(dados, bloco.linhas(), bloco.colunas(), "distances");
+                for (int i=0;i<bloco.linhas();i++)
+                    System.arraycopy(metros[i], 0, distancias[bloco.linha()+i], bloco.coluna(), bloco.colunas());
+                return true;
+            } catch (ResponseStatusException ex) {
+                // Duração válida: mantém a base de tempo sem refinar.
+                return false;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -253,7 +285,11 @@ public class MatrizViariaMapbox {
 
     static long[][] interpretar(JsonNode resposta,int linhas,int colunas){
         if(resposta==null||!"Ok".equals(resposta.path("code").asText()))throw indisponivel("Matriz viária sem rota válida.");
-        JsonNode dados=resposta.path("durations");
+        return interpretarCampo(resposta, linhas, colunas, "durations");
+    }
+
+    private static long[][] interpretarCampo(JsonNode resposta,int linhas,int colunas,String campo){
+        JsonNode dados=resposta.path(campo);
         if(!dados.isArray()||dados.size()!=linhas)throw indisponivel("Matriz viária incompleta.");
         long[][] custo=new long[linhas][colunas];
         for(int i=0;i<linhas;i++){

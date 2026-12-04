@@ -37,11 +37,15 @@ public class OrcamentoMatrizViaria {
     }
     private java.sql.Date dia(){return java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)));}
     private java.sql.Date mes(){return java.sql.Date.valueOf(dia().toLocalDate().withDayOfMonth(1));}
-    private void exigirDisponivel(String produto){
+    public long segundosSuspensao(String produto){
         var agora=clock.instant();
         var limites=jdbc.queryForList("SELECT ate FROM mapbox_suspensao WHERE produto=?",java.sql.Timestamp.class,produto);
-        if(!limites.isEmpty()&&limites.getFirst().toInstant().isAfter(agora))
-            throw new Indisponivel("Limite",Math.max(1,java.time.Duration.between(agora,limites.getFirst().toInstant()).toSeconds()+1));
+        return !limites.isEmpty()&&limites.getFirst().toInstant().isAfter(agora)
+            ? Math.max(1,java.time.Duration.between(agora,limites.getFirst().toInstant()).toSeconds()+1) : 0;
+    }
+    private void exigirDisponivel(String produto){
+        long espera=segundosSuspensao(produto);
+        if(espera>0)throw new Indisponivel("Limite",espera);
     }
     private void reservarDia(String produto,long quantidade,long teto){
         if(teto<1||quantidade>teto)throw new Indisponivel("Orcamento",0);

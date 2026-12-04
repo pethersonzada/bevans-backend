@@ -24,6 +24,7 @@ public class PlanejamentoLogistico {
     private final MatrizViariaMapbox matriz;
     private final int limiteMs;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private RefinamentoVolta refinamento;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private RefinamentoIda refinamentoIda;
     private static final int LIMITE_PROPOSTAS = 64;
     private static final int LIMITE_EM_CURSO = 4;
     private static final long VALIDADE_PROPOSTA = Duration.ofMinutes(5).toNanos();
@@ -76,7 +77,10 @@ public class PlanejamentoLogistico {
         boolean usaMatrix = viario && usaMatriz();
         var fonte = lat.length < 4 ? Fonte.ORDEM_UNICA : usaMatrix ? Fonte.VIARIA : Fonte.APROXIMADA;
         var ids = entrada.stream().map(p -> p.tipo() + ":" + p.parada() + ":" + p.passageiros()).toList();
-        return new Plano(entrada, ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids, volta), fonte);
+        boolean individuais = pontos.size() >= 4 && pontos.getFirst().passageiros().isEmpty()
+                && pontos.getLast().passageiros().isEmpty()
+                && pontos.subList(1, pontos.size()-1).stream().allMatch(p -> p.passageiros().size() == 1);
+        return new Plano(entrada, ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids, volta, individuais), fonte);
     }
 
     Plano sugerir(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade) {
@@ -104,6 +108,11 @@ public class PlanejamentoLogistico {
 
     int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
             List<String> identidades, boolean volta) {
+        return ordenar(lat, lon, origem, destino, modalidade, viario, identidades, volta, false);
+    }
+
+    private int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
+            List<String> identidades, boolean volta, boolean individuais) {
         int n = lat.length;
         if (n < 4) {
             log.debug("rota_custo modalidade={} fonte=ORDEM_UNICA pontos={}", modalidade, n);
@@ -121,8 +130,11 @@ public class PlanejamentoLogistico {
         for (int i = 0, pos = 1; i < n; i++) if (i != origem && i != destino) indices[pos++] = i;
         boolean refinar = volta && modalidade == Modalidade.PRIVADA_PORTA_A_PORTA &&
                 refinamento != null && refinamento.habilitado() && n <= RefinamentoSequenciaVolta.LIMITE_PONTOS;
+        boolean refinarIda = !volta && individuais && modalidade == Modalidade.PRIVADA_PORTA_A_PORTA &&
+                refinamentoIda != null && refinamentoIda.habilitado() && n <= RefinamentoSequenciaIda.LIMITE_PONTOS;
         var identidade = new StringBuilder(modalidade.name());
         if (refinar) identidade.append(":REFINO_VOLTA");
+        if (refinarIda) identidade.append(":REFINO_IDA");
         for (int i : indices) {
             identidade.append('|').append(lat[i]).append(',').append(lon[i]);
             if (i != origem && i != destino) identidade.append(':').append(identidades.get(i));
@@ -131,9 +143,12 @@ public class PlanejamentoLogistico {
         var ordem = propostaViaria(chave, () -> {
             var canonico = new int[n];
             for (int i = 0; i < n; i++) canonico[indices[i]] = i;
-            var custos = matriz.calcular(lat, lon, modalidade);
+            var duplo = refinarIda ? matriz.calcularComDistancias(lat, lon, modalidade) : null;
+            var custos = duplo == null ? matriz.calcular(lat, lon, modalidade) : duplo.tempos();
             int[] base = resolver(custos, origem, destino, modalidade, Fonte.VIARIA);
-            int[] escolhida = refinar ? refinamento.refinar(lat, lon, custos, base) : base;
+            int[] escolhida = refinar ? refinamento.refinar(lat, lon, custos, base) :
+                    duplo != null && duplo.distancias() != null ?
+                    refinamentoIda.refinar(lat, lon, custos, duplo.distancias(), base) : base;
             return Arrays.stream(escolhida).map(i -> canonico[i]).toArray();
         });
         return Arrays.stream(ordem).map(i -> indices[i]).toArray();

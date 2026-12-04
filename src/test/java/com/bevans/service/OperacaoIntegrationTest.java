@@ -43,6 +43,7 @@ class OperacaoIntegrationTest {
     @Autowired PosicaoExcursaoService gpsExcursao;@Autowired PosicaoExecucaoExcursaoRepository posicoesExcursao;
     @Autowired CredencialInscricaoExcursaoRepository credenciaisInscricao;
     @Autowired TelemetriaViagemRepository telemetrias;
+    @org.springframework.boot.test.mock.mockito.SpyBean PosicaoStreamService streams;
     @Autowired PosicaoViagemService gpsViagem;@Autowired ContextoProximidadeService contextoProximidade;
     @Autowired CancelamentoViagemService cancelamentoViagem;@Autowired TurmaService turmaService;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;
@@ -70,6 +71,98 @@ class OperacaoIntegrationTest {
     }
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
+
+    @Test void radarEtaIndividualIdaIsolaTitularesEExpiraSemMapbox() throws Exception {
+        var c=cenario();var b=passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
+        var pontos=service.roteiroViagem(id,dono);
+        var primeiro=usuarios.findById(pontos.get(1).passageiros().getFirst().getId()).orElseThrow();
+        var segundo=usuarios.findById(pontos.get(2).passageiros().getFirst().getId()).orElseThrow();
+        var uid1=primeiro.getFirebaseUid();var uid2=segundo.getFirebaseUid();
+        assertNull(gpsViagem.radar(id,uid1).eta());
+        org.mockito.Mockito.clearInvocations(matrizViaria);
+        gpsViagem.enviar(id,dono,new PosicaoRequest("eta-ida",-8.02,-35.02,clock.instant(),5.0,10.0));
+        var a=gpsViagem.radar(id,uid1);var z=gpsViagem.radar(id,uid2);
+        assertEquals(0,a.eta().paradasAntes());assertEquals(1,z.eta().paradasAntes());
+        assertEquals("EMBARQUE",a.eta().alvo());assertEquals("EMBARQUE",z.eta().alvo());
+        assertTrue(z.eta().distanciaRestanteMetros()>a.eta().distanciaRestanteMetros());
+        assertTrue(z.eta().etaMaxSegundos()>a.eta().etaMaxSegundos());
+        assertEquals(a.latitude(),z.latitude());assertEquals(clock.instant().plusSeconds(30),a.expiraEm());
+        var arvore=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().valueToTree(a);
+        assertEquals(8,arvore.path("eta").size());assertFalse(arvore.has("roteiro"));
+        assertFalse(arvore.toString().contains(segundo.getNome()));
+        assertNull(gpsViagem.radar(id,dono).eta());
+        var externo=usuario("PASSAGEIRO");
+        assertThrows(AccessDeniedException.class,()->gpsViagem.radar(id,externo.getFirebaseUid()));
+        var r=service.minha(id,uid1);
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),dono,estado(EstadoOperacional.EMBARCADO,r.versao()));
+        assertEquals("DESTINO",gpsViagem.radar(id,uid1).eta().alvo());
+        assertEquals(0,gpsViagem.radar(id,uid2).eta().paradasAntes());
+        var vinculo=vinculos.findByTurmaIdAndAlunoId(c.turma().getId(),segundo.getId()).orElseThrow();
+        vinculo.setStatus("REJEITADO");vinculos.saveAndFlush(vinculo);
+        assertThrows(AccessDeniedException.class,()->gpsViagem.radar(id,uid2));
+        assertThrows(AccessDeniedException.class,()->gpsViagem.revalidarRadar(id,uid2));
+        ((Relogio)clock).agora=clock.instant().plusSeconds(30);
+        var expirado=gpsViagem.radar(id,uid1);
+        assertEquals("DESATUALIZADA",expirado.estado());assertNull(expirado.latitude());assertNull(expirado.eta());
+        org.mockito.Mockito.verifyNoInteractions(matrizViaria);
+    }
+    @Test void radarVoltaPrivadaDesembarqueERevogacaoDePresenca(){
+        var c=cenario();passageiroAdicional(c,-8.15);Long id=iniciar(c,"VOLTA");String dono=c.dono().getFirebaseUid();
+        var pontos=service.roteiroViagem(id,dono);
+        var primeiro=usuarios.findById(pontos.get(1).passageiros().getFirst().getId()).orElseThrow();
+        var segundo=usuarios.findById(pontos.get(2).passageiros().getFirst().getId()).orElseThrow();
+        var uid1=primeiro.getFirebaseUid();var uid2=segundo.getFirebaseUid();
+        gpsViagem.enviar(id,dono,new PosicaoRequest("eta-volta",-8.28,-35.28,clock.instant(),5.0,0.0));
+        assertEquals("DESEMBARQUE",gpsViagem.radar(id,uid1).eta().alvo());
+        assertEquals(1,gpsViagem.radar(id,uid2).eta().paradasAntes());
+        var r=service.minha(id,uid1);
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),dono,estado(EstadoOperacional.DESEMBARCADO,r.versao()));
+        assertNull(gpsViagem.radar(id,uid1).eta());
+        assertEquals(0,gpsViagem.radar(id,uid2).eta().paradasAntes());
+        var pedido=service.solicitarCancelamentoPresenca(id,uid2);
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true,true));
+        assertNull(gpsViagem.radar(id,uid2).eta());
+        cancelamentoViagem.cancelar(id,dono);
+        assertEquals("FINALIZADA",gpsViagem.radar(id,uid1).estado());
+        assertNull(gpsViagem.radar(id,uid1).eta());assertFalse(gpsViagem.revalidarRadar(id,uid1));
+    }
+    @Test void radarSsePublicaGpsERoteiroSomenteDepoisDoCommit() throws Exception {
+        var c=cenario();var b=passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid(),aluno=b.getFirebaseUid();
+        var template=new org.springframework.transaction.support.TransactionTemplate(tx);
+        var eventoGps=new EventosDeViagem.Gps(TipoOperacao.VIAGEM,id);
+        var eventoRota=new EventosDeViagem.Radar(id);
+        var fix=new PosicaoRequest("eta-commit",-8.05,-35.05,clock.instant(),5.0,0.0);
+        streams.abrir(id,aluno,clock.instant().plusSeconds(120));
+        try{
+            template.executeWithoutResult(s->{
+                gpsViagem.enviar(id,dono,fix);
+                eventos.publishEvent(eventoRota);
+                org.mockito.Mockito.verify(streams,org.mockito.Mockito.never()).gpsConfirmado(eventoGps);
+                org.mockito.Mockito.verify(streams,org.mockito.Mockito.never()).roteiroConfirmado(eventoRota);
+                s.setRollbackOnly();
+            });
+            org.mockito.Mockito.verify(streams,org.mockito.Mockito.never()).gpsConfirmado(eventoGps);
+            org.mockito.Mockito.verify(streams,org.mockito.Mockito.never()).roteiroConfirmado(eventoRota);
+            assertEquals("SEM_LOCALIZACAO",gpsViagem.radar(id,aluno).estado());
+            gpsViagem.enviar(id,dono,fix);
+            org.mockito.Mockito.verify(streams).gpsConfirmado(eventoGps);
+            gpsViagem.enviar(id,dono,fix);
+            org.mockito.Mockito.verify(streams,org.mockito.Mockito.times(1)).gpsConfirmado(eventoGps);
+            var endereco=new Endereco();endereco.setUsuario(b);endereco.setLatitude(-8.25);endereco.setLongitude(-35.25);endereco=enderecos.saveAndFlush(endereco);
+            var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(endereco.getId()));
+            service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+            org.mockito.Mockito.verify(streams).roteiroConfirmado(eventoRota);
+            assertEquals(1,gpsViagem.radar(id,aluno).eta().ordemRevisao());
+            cancelamentoViagem.cancelar(id,dono);
+            org.mockito.Mockito.verify(streams).cicloConfirmado(new EventosDeViagem.Viagem("CANCELADA",id));
+            long limite=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while(streams.quantidade()>0&&System.nanoTime()<limite)Thread.sleep(10);
+            assertEquals(0,streams.quantidade());
+        }finally{
+            // Garante limpeza da conexão inclusive se uma asserção falhar.
+            ((Relogio)clock).agora=clock.instant().plusSeconds(121);streams.expirar();
+        }
+    }
 
     private Usuario ausenteParaInsercao(Cenario c,double latitude){
         var a=passageiroAdicional(c,latitude);

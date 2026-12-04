@@ -22,6 +22,7 @@ public class PosicaoViagemService {
     private final PosicaoViagemRepository posicoes;
     private final EntityManager em;
     private final Clock clock;
+    private final FiltroGpsViagem filtroGps = new FiltroGpsViagem();
     public PosicaoViagemService(ViagemRepository viagens,UsuarioRepository usuarios,
             AlunoTurmaRepository vinculos,PosicaoViagemRepository posicoes,EntityManager em,Clock clock){
         this.viagens=viagens;this.usuarios=usuarios;this.vinculos=vinculos;
@@ -53,6 +54,7 @@ public class PosicaoViagemService {
         if(!ativo(v))throw new ResponseStatusException(HttpStatus.CONFLICT,"Viagem encerrada.");
         PosicaoViagem p=posicoes.findById(id).orElseGet(PosicaoViagem::new);
         var amostra=RegrasGps.validar(d,p,v.getIniciadaEm(),clock);
+        filtroGps.exigirAceitavel(id,p,amostra);
         if(amostra.nova()){p.atualizar(id,amostra.dados(),amostra.recebida());posicoes.saveAndFlush(p);if(eventos!=null)eventos.publishEvent(new EventosDeViagem.Gps(TipoOperacao.VIAGEM,id));}
         return dto(v,p);
     }

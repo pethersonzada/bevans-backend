@@ -24,6 +24,18 @@ amostra. Coordenadas finitas, precisão 0–5000 e velocidade 0–100. Mesmo ID/
 Datas normalizadas em microssegundos para persistência PostgreSQL. Retorno 429
 exige esperar; descarte amostras antigas na reconexão em vez de reenviar uma fila.
 
+Filtro físico (viagens de turma): precisão acima de 65 m ou velocidade informada
+acima de 50 m/s (180 km/h) retorna 422. O deslocamento Haversine entre a última
+amostra aceita e a nova deve caber no intervalo observado, considerando a
+velocidade máxima, a precisão das duas amostras e margem de 10 m. Salto isolado
+não substitui a posição nem renova o TTL. Após lacuna de 30 s, duas amostras
+precisas (até 35 m), distintas e coerentes são necessárias para reancorar;
+a primeira retorna 422 e não gera evento de proximidade. Envie a próxima leitura
+normal, não repita a rejeitada. Candidatos ficam apenas em memória limitada
+(1024 viagens, expiração de 30 s), nunca são consultáveis, e reinício do servidor
+exige nova confirmação. O DTO de leitura e as regras de excursão não mudam.
+Amostras aceitas entre 35 e 65 m não devem autorizar ações que exigem GPS preciso.
+
 `GET /viagens/{viagemId}/localizacao` retorna `ATUALIZADA`, `SEM_LOCALIZACAO`,
 `DESATUALIZADA` ou `FINALIZADA`. Somente ATUALIZADA inclui coordenadas, precisão e
 velocidade. TTL de 30 segundos pelo instante observado, inclusive no retry.

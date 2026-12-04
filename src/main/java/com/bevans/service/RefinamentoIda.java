@@ -25,14 +25,21 @@ class RefinamentoIda {
     private final String token;
     private final int limiteMensal;
     private final OrcamentoMatrizViaria orcamento;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient http;
     private final ObjectMapper json = new ObjectMapper();
     private final Semaphore vagas = new Semaphore(2);
 
+    @org.springframework.beans.factory.annotation.Autowired
     RefinamentoIda(OrcamentoMatrizViaria orcamento,
             @Value("${APP_ROUTE_REFINEMENT_OUTBOUND_ENABLED:false}") boolean habilitado,
             @Value("${APP_MAPBOX_MATRIX_TOKEN:}") String token,
             @Value("${APP_MAPBOX_DIRECTIONS_OUTBOUND_MONTHLY_REQUESTS:150}") int limiteMensal) {
+        this(orcamento, habilitado, token, limiteMensal,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+    }
+
+    RefinamentoIda(OrcamentoMatrizViaria orcamento, boolean habilitado, String token, int limiteMensal, HttpClient http) {
+        this.http = http;
         if (limiteMensal < 1 || limiteMensal > 100_000) throw new IllegalArgumentException("Orçamento Directions inválido.");
         this.orcamento = orcamento;
         this.habilitado = habilitado;
@@ -48,7 +55,10 @@ class RefinamentoIda {
         int consultas = 0;
         try {
             var candidatas = RefinamentoSequenciaIda.candidatas(matriz, distancias, base);
-            if (candidatas.size() < 2) return base;
+            if (candidatas.size() < 2) {
+                log.debug("rota_refinamento sentido=IDA resultado=MATRIX_MANTIDA motivo=GANHO_MATRIX_INSUFICIENTE consultas=0");
+                return base;
+            }
             var medidas = new ArrayList<RefinamentoSequenciaIda.Medida>();
             long prazo = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
             for (var ordem : candidatas) {
@@ -56,6 +66,9 @@ class RefinamentoIda {
                 orcamento.reservarDirectionsIda(limiteMensal);
                 consultas++;
                 medidas.add(consultar(lat, lon, ordem, prazo));
+                // A primeira alternativa é a menor distância na Matrix.
+                // Se já passou todos os limites reais, poupa a terceira chamada.
+                if (medidas.size() >= 2 && RefinamentoSequenciaIda.escolher(medidas) != 0) break;
             }
             int escolhida = RefinamentoSequenciaIda.escolher(medidas);
             log.info("rota_refinamento sentido=IDA pontos={} consultas={} resultado={} ganho_total_s={} ganho_medio_s={} ganho_distancia_m={}",

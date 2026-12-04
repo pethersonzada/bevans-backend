@@ -40,6 +40,11 @@ final class RefinamentoSequenciaIda {
         if(base.length<4||base.length>LIMITE_PONTOS) return List.of(base);
         int[] economica=OtimizadorParadas.resolver(d,base[0],base[base.length-1],1000);
         var referencia=medir(t,d,base);
+        // Filtro conservador: só gasta Directions quando a Matrix aponta
+        // ao menos 1% de economia. Pode perder ganhos que só aparecem no Directions.
+        if (referencia.distancia() <= 0 ||
+                medir(t,d,economica).distancia() > referencia.distancia()*0.99)
+            return List.of(base);
         var melhor=new Candidata[]{null};
         if(base.length<=10) {
             enumerar(base.clone(),1,t,d,referencia,base,economica,melhor);
@@ -72,7 +77,7 @@ final class RefinamentoSequenciaIda {
         if(Arrays.equals(ordem,base)||Arrays.equals(ordem,economica)) return;
         var m=medir(t,d,ordem);
         if(m.total()>ref.total()+300||m.media()>ref.media()+180||m.maximo()>ref.maximo()+180
-                ||m.distancia()>=ref.distancia()) return;
+                ||m.distancia()>ref.distancia()*0.99) return;
         if(melhor[0]==null||m.distancia()<melhor[0].medida().distancia()
                 ||(m.distancia()==melhor[0].medida().distancia()&&m.total()<melhor[0].medida().total()))
             melhor[0]=new Candidata(ordem.clone(),m);

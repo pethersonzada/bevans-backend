@@ -10,6 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
@@ -21,9 +23,11 @@ public class OrcamentoMatrizViaria {
     private final Clock clock;
     private final long limite;
     private final long alerta;
-    @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:9000}") private long directionsMes=9000;
-    @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:300}") private long directionsDia=300;
+    private static final long TETO_ABSOLUTO_VIAGEM=300;
+    @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:18000}") private long directionsMes=18000;
+    @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:600}") private long directionsDia=600;
     @Value("${APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS:100}") private long directionsViagem=100;
+    @Value("${APP_MAPBOX_DIRECTIONS_TRIP_BONUS_REQUESTS:200}") private long directionsBonus=200;
     @Value("${APP_MAPBOX_MATRIX_DAILY_ELEMENTS:3000}") private long matrixDia=3000;
 
     public static final class Indisponivel extends ResponseStatusException {
@@ -71,16 +75,20 @@ public class OrcamentoMatrizViaria {
     /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
     @Transactional(propagation=Propagation.MANDATORY)
     public long reservarNavegacao(Long viagem){
-        if(directionsViagem<1||directionsViagem>10000)throw new Indisponivel("ContadorIndisponivel",60);
+        // Validar antes de somar, inclusive valores extremos de configuração.
+        if(directionsViagem<1||directionsViagem>TETO_ABSOLUTO_VIAGEM||
+            directionsBonus<0||directionsBonus>TETO_ABSOLUTO_VIAGEM-directionsViagem)
+            throw new Indisponivel("ContadorIndisponivel",60);
+        long teto=directionsViagem+directionsBonus;
         var agora=java.sql.Timestamp.from(clock.instant());
         var valores=jdbc.queryForList("""
             INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em) VALUES (?,1,?)
             ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,proxima_consulta_em=EXCLUDED.proxima_consulta_em
             WHERE n.consultas<? AND n.proxima_consulta_em<=? RETURNING consultas
-            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),directionsViagem,agora);
+            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),teto,agora);
         if(valores.isEmpty()){
             Long n=jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=?",Long.class,viagem);
-            boolean esgotado=n!=null&&n>=directionsViagem;
+            boolean esgotado=n!=null&&n>=teto;
             throw new Indisponivel(esgotado?"Orcamento":"EmCurso",esgotado?0:15);
         }
         try{reservarDirectionsGlobal();}
@@ -90,7 +98,16 @@ public class OrcamentoMatrizViaria {
             if("Orcamento".equals(e.codigo()))throw new Indisponivel("OrcamentoGlobal",60);
             throw e;
         }
-        return valores.getFirst();
+        long numero=valores.getFirst();
+        if(directionsBonus>0&&numero==directionsViagem+1){
+            // A transação pode falhar após a reserva; só alertar após commit.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCommit(){
+                    log.warn("directions_bonus viagem_id={} consultas={} base={} teto={}",viagem,numero,directionsViagem,teto);
+                }
+            });
+        }
+        return numero;
     }
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void suspender(String produto,String retryAfter){

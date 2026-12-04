@@ -107,7 +107,7 @@ class PosicaoViagemIntegrationTest {
         var antes=telemetrias.findById(c.viagem()).orElseThrow();
         assertEquals(2,antes.getAmostrasAceitas());assertEquals(1,antes.getAmostrasRejeitadas());
         assertEquals(55.6,antes.getDistanciaRealMetros(),0.2);
-        relogio().agora=clock.instant().plusSeconds(26);
+        relogio().agora=clock.instant().plusSeconds(31);
         var primeiro=new PosicaoRequest("reancora1",-8.0,-35.1,clock.instant(),5.0,0.0);
         assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),primeiro)).getStatusCode().value());
         relogio().agora=clock.instant().plusSeconds(5);

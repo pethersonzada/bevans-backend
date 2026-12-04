@@ -69,6 +69,29 @@ class PosicaoViagemIntegrationTest {
         assertEquals("DESATUALIZADA",service.enviar(c.viagem(),c.motorista(),a).estado());
         var dto=service.consultar(c.viagem(),c.passageiro());assertNull(dto.latitude());assertNull(dto.longitude());assertEquals(recebido,dto.recebidoEm());
     }
+    @Test void rejeicaoNaoSobrescrevePosicaoNemRenovaTtlERecuperaComDuasLeituras(){
+        var c=cenario();
+        service.enviar(c.viagem(),c.motorista(),amostra("a"));
+        var anterior=posicoes.findById(c.viagem()).orElseThrow();
+        relogio().agora=relogio().agora.plusSeconds(5);
+        var salto=new PosicaoRequest("salto",-8.0,-35.0,clock.instant(),5.0,0.0);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),salto)).getStatusCode().value());
+        assertEquals("a",posicoes.findById(c.viagem()).orElseThrow().getAmostraId());
+        assertEquals(anterior.getRecebidoEm(),service.consultar(c.viagem(),c.passageiro()).recebidoEm());
+        assertEquals(-8.1,service.consultar(c.viagem(),c.passageiro()).latitude());
+        relogio().agora=relogio().agora.plusSeconds(26);
+        var ruim=new PosicaoRequest("ruim",-8.0,-35.0,clock.instant(),100.0,null);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),ruim)).getStatusCode().value());
+        var candidato=new PosicaoRequest("candidato",-8.0,-35.0,clock.instant(),5.0,null);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),candidato)).getStatusCode().value());
+        assertEquals("DESATUALIZADA",service.consultar(c.viagem(),c.passageiro()).estado());
+        assertNull(service.consultar(c.viagem(),c.passageiro()).latitude());
+        relogio().agora=relogio().agora.plusSeconds(5);
+        var confirmada=new PosicaoRequest("confirmada",-8.0001,-35.0,clock.instant(),5.0,null);
+        service.enviar(c.viagem(),c.motorista(),confirmada);
+        assertEquals("confirmada",posicoes.findById(c.viagem()).orElseThrow().getAmostraId());
+        assertEquals(-8.0001,service.consultar(c.viagem(),c.passageiro()).latitude());
+    }
     @Test void restringeDonoPassageiroETitularidadeDaViagem(){
         var c=cenario();var outro=cenario();
         assertThrows(AccessDeniedException.class,()->service.enviar(c.viagem(),c.passageiro(),amostra("a")));

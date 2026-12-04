@@ -1172,9 +1172,16 @@ class OperacaoIntegrationTest {
         ((Relogio)clock).agora=clock.instant().plusSeconds(31);assertTrue(contextoProximidade.alertas(op.id).isEmpty());distribuir();
         assertFalse(notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VAN_CHEGOU")));
         assertNull(pushes.reservar());assertTrue(entregaRepo.findAll().stream().filter(x->x.dispositivo.id.equals(dispositivo.id())).anyMatch(x->x.estado.equals("CANCELADA")));
-        gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("imprecisa",proximo.latitude,proximo.longitude,clock.instant(),100.0,null));assertTrue(contextoProximidade.alertas(op.id).isEmpty());
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("imprecisa",proximo.latitude,proximo.longitude,clock.instant(),100.0,null))).getStatusCode().value());
+        assertTrue(contextoProximidade.alertas(op.id).isEmpty());
         service.alterarMinha(id,proximo.aluno.getFirebaseUid(),estado(EstadoOperacional.EMBARCADO,0));
-        ((Relogio)clock).agora=clock.instant().plusSeconds(5);gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("seguinte",seguinte.latitude,seguinte.longitude,clock.instant(),5.0,null));
+        ((Relogio)clock).agora=clock.instant().plusSeconds(5);
+        long antesDaRecuperacao=outbox.count();
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("candidata",seguinte.latitude,seguinte.longitude,clock.instant(),5.0,null))).getStatusCode().value());
+        assertEquals(antesDaRecuperacao,outbox.count());
+        assertTrue(contextoProximidade.alertas(op.id).isEmpty());
+        ((Relogio)clock).agora=clock.instant().plusSeconds(5);
+        gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("seguinte",seguinte.latitude,seguinte.longitude,clock.instant(),5.0,null));
         assertEquals(Map.of(seguinte.id,"VAN_CHEGOU"),contextoProximidade.alertas(op.id));
         assertEquals(EstadoOperacional.EMBARCADO,registros.findById(proximo.id).orElseThrow().estado);
         dispositivos.revogar(proximo.aluno.getFirebaseUid(),dispositivo.instalacaoId());

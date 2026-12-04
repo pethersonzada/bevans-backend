@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 @Service
 public class OperacaoService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
     private final OperacaoViagemRepository operacoes;private final RegistroOperacionalRepository registros;private final EventoOperacionalRepository eventos;
     private final ViagemRepository viagens;private final ExecucaoExcursaoRepository execucoes;private final TurmaRepository turmas;
     private final ExcursaoRepository excursoes;private final UsuarioRepository usuarios;private final AlunoTurmaRepository vinculos;
@@ -262,6 +263,7 @@ public class OperacaoService {
         var nova = SequenciaOperacional.aplicar(pontos, pedido.chaves(), fixasAtivas(o, pontos, rs));
         if (!SequenciaOperacional.chaves(pontos).equals(pedido.chaves())) {
             o.revisarOrdem(jsonOrdem(nova));
+            if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),nova,clock.instant());
             var indice = new HashMap<Long,Integer>();
             for (int i = 0; i < nova.size(); i++) {
                 for (var a : nova.get(i).passageiros()) indice.put(a.getId(), i);
@@ -431,6 +433,7 @@ public class OperacaoService {
             if (!idsRoteiro.add(passageiro.getId())) throw conflito("Há passageiros em mais de um ponto do roteiro.");
         }
         try{o.salvarRoteiro(new ObjectMapper().writeValueAsString(rota));}catch(Exception ex){throw conflito("Não foi possível salvar o roteiro operacional.");}
+        if (telemetria != null) telemetria.iniciar(v,legada ? null : rota,legada ? null : plano == null ? 0L : plano.consultasDirectionsPlanejamento(),clock.instant());
         operacoes.saveAndFlush(o);int n=0;
         for(var p:rota){for(var a:p.passageiros())adicionar(o,a.getId(),null,a.getNome(),p.paradaId(),n,p.latitude(),p.longitude(),vistos);n++;}
         Integer capacidade=turmas.capacidadeAtual(v.getTurma().getId());
@@ -631,6 +634,7 @@ public class OperacaoService {
         r.revogado=true;r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
         for(var outroRegistro:rs)if(outroRegistro.ordem>ordem)outroRegistro.ordem--;
         o.revisarOrdem(jsonOrdem(pontos));
+        if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
         presencas.save(p);registros.flush();operacoes.flush();
     }
     @Transactional
@@ -701,6 +705,7 @@ public class OperacaoService {
                 r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
             }
             o.revisarOrdem(jsonOrdem(pontos));
+            if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
             var turma=o.viagem.getTurma();
             var p=presencas.findByUsuarioIdAndTurmaIdAndData(a.aluno.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
                 var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(a.aluno);nova.setData(LocalDate.now(clock));return nova;

@@ -45,12 +45,15 @@ public class PlanejamentoLogistico {
         private final List<ChavePonto> entrada;
         private final int[] ordem;
         private final Fonte fonte;
-        private Plano(List<ChavePonto> entrada, int[] ordem, Fonte fonte) {
+        private final long consultasDirectionsPlanejamento;
+        private Plano(List<ChavePonto> entrada, int[] ordem, Fonte fonte, long consultasDirectionsPlanejamento) {
             this.entrada = entrada;
             this.ordem = ordem;
             this.fonte = fonte;
+            this.consultasDirectionsPlanejamento = consultasDirectionsPlanejamento;
         }
         Fonte fonte() { return fonte; }
+        public long consultasDirectionsPlanejamento() { return consultasDirectionsPlanejamento; }
         public List<PontoColetaPrivadaDTO> aplicar(List<PontoColetaPrivadaDTO> atual) {
             if (!entrada.equals(chaves(atual))) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Os pontos mudaram durante o planejamento. Revise a rota antes de iniciar.");
@@ -80,7 +83,12 @@ public class PlanejamentoLogistico {
         boolean individuais = pontos.size() >= 4 && pontos.getFirst().passageiros().isEmpty()
                 && pontos.getLast().passageiros().isEmpty()
                 && pontos.subList(1, pontos.size()-1).stream().allMatch(p -> p.passageiros().size() == 1);
-        return new Plano(entrada, ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids, volta, individuais), fonte);
+        var contagem = new long[1];
+        ContagemDirectionsPlanejamento.iniciar(contagem);
+        try {
+            var ordem = ordenar(lat, lon, 0, lat.length - 1, modalidade, usaMatrix, ids, volta, individuais);
+            return new Plano(entrada, ordem, fonte, contagem[0]);
+        } finally { ContagemDirectionsPlanejamento.encerrar(); }
     }
 
     Plano sugerir(List<PontoColetaPrivadaDTO> pontos, Modalidade modalidade) {

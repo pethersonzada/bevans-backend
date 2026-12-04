@@ -54,6 +54,7 @@ class RefinamentoVolta {
             for (var ordem : candidatas) {
                 restante(prazo);
                 orcamento.reservarDirectionsVolta(limiteMensal);
+                ContagemDirectionsPlanejamento.registrar();
                 consultas++;
                 medidas.add(consultar(lat, lon, ordem, prazo));
             }

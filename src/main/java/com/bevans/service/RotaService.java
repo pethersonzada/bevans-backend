@@ -322,7 +322,7 @@ public class RotaService {
         int[] ordem = planejamento == null
                 ? OtimizadorParadas.resolver(OtimizadorParadas.geodesica(lats, lons), inicio, fim, 2000)
                 : planejamento.ordenar(lats, lons, inicio, fim,
-                        OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA, custoViario, identidades, isVolta);
+                        OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA, custoViario, identidades, isVolta, true);
         return java.util.Arrays.stream(ordem).filter(i -> i != inicio && i != fim)
                 .mapToObj(i -> passageirosDTO.get(i - 1)).toList();
     }

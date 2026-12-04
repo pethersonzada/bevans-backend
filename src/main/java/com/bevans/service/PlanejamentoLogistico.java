@@ -111,7 +111,7 @@ public class PlanejamentoLogistico {
         return ordenar(lat, lon, origem, destino, modalidade, viario, identidades, volta, false);
     }
 
-    private int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
+    int[] ordenar(double[] lat, double[] lon, int origem, int destino, Modalidade modalidade, boolean viario,
             List<String> identidades, boolean volta, boolean individuais) {
         int n = lat.length;
         if (n < 4) {

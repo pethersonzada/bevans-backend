@@ -79,10 +79,17 @@ class MapboxGatewayTest {
         assertEquals("LOCAL",r.estado());assertEquals(5L,r.consultasDirections());assertNull(r.dados());
         assertFalse(r.toString().contains("token-sintetico"));
     }
-    @Test void contadorAcimaDoTetoAnteriorContinuaNoContrato(){
-        autorizar(100);resposta(200,"{\"code\":\"NoSegment\"}",null);
-        var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
-        assertEquals(100L,r.consultasDirections());assertEquals("NoSegment",r.codigo());
-        verify(http,times(1)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    @Test void contadorNormalEBonusContinuamNoContrato(){
+        resposta(200,"{\"code\":\"NoSegment\"}",null);
+        for(long numero:new long[]{100L,101L,300L}){
+            autorizar(numero);
+            var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
+            assertEquals(numero,r.consultasDirections());assertEquals("NoSegment",r.codigo());
+        }
+        when(operacoes.reservarMapbox(1L,"dono",3,1,2,true))
+            .thenThrow(new OrcamentoMatrizViaria.Indisponivel("Orcamento",0));
+        var bloqueio=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
+        assertEquals("Orcamento",bloqueio.codigo());assertNull(bloqueio.consultasDirections());
+        verify(http,times(3)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
     }
 }

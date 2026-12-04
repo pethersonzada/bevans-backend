@@ -683,12 +683,28 @@ public class OperacaoService {
             var endereco=enderecoAlteracao(a.enderecoId,a.aluno.getId(),true);
             if(a.latitude!=endereco.getLatitude()||a.longitude!=endereco.getLongitude()||!a.enderecoNome.equals(nomeEndereco(endereco)))
                 throw conflito("O endereço mudou desde o pedido. Recuse e solicite um novo pedido.");
-            var pontos=new ArrayList<>(lerRoteiro(o.getRoteiroEfetivo()));
+            var original=lerRoteiro(o.getRoteiroEfetivo());
             var novo=new PassageiroRotaDTO(a.aluno.getId(),a.aluno.getNome(),a.latitude,a.longitude);
             var ponto=new PontoColetaPrivadaDTO("INDIVIDUAL",null,novo.getNome(),a.latitude,a.longitude,List.of(novo));
+            var estados=new HashMap<Long,EstadoOperacional>();
+            for(var registro:rs)estados.put(registro.aluno.getId(),registro.estado);
+            InsercaoLogisticaAtiva.Resultado resultado;
+            try{
+                resultado=InsercaoLogisticaAtiva.inserir(original,ponto,r==null?null:r.ordem,estados,o.sentido,
+                    turmas.capacidadeAtual(o.viagem.getTurma().getId()));
+            }catch(IllegalArgumentException ex){throw conflito(ex.getMessage());}
+            var pontos=resultado.pontos();
+            int ordem=resultado.ordem();
+            // Valida e sincroniza todos os índices, sem mudar a ordem relativa dos demais.
+            var indice=new HashMap<Long,Integer>();
+            for(int i=0;i<pontos.size();i++)for(var passageiro:pontos.get(i).passageiros())
+                if(indice.put(passageiro.getId(),i)!=null)throw conflito("Passageiro duplicado no roteiro.");
+            for(var registro:rs){
+                Integer novaOrdem=indice.get(registro.aluno.getId());
+                if(novaOrdem==null)throw conflito("O roteiro mudou. Atualize o controle.");
+                registro.ordem=novaOrdem;
+            }
             if(r==null){
-                // Inserir no fim do sufixo preserva o ponto atual e todos os já atendidos.
-                int ordem=pontos.size()-1;pontos.add(ordem,ponto);
                 var arquivado=registros.findByOperacaoIdAndAlunoIdAndRevogadoTrue(o.id,a.aluno.getId()).orElse(null);
                 if(arquivado==null)adicionar(o,a.aluno.getId(),null,novo.getNome(),null,ordem,a.latitude,a.longitude,new HashSet<>());
                 else{
@@ -697,11 +713,7 @@ public class OperacaoService {
                     arquivado.autor="USUARIO:"+usuario(uid).getId();arquivado.origem="MOTORISTA";arquivado.atualizadoEm=clock.instant();
                 }
             }else{
-                int ordem=r.ordem;
-                if(ordem<1||ordem>=pontos.size()-1||pontos.get(ordem).passageiros().size()!=1||
-                        !a.aluno.getId().equals(pontos.get(ordem).passageiros().getFirst().getId()))
-                    throw conflito("O roteiro mudou. Atualize o controle.");
-                pontos.set(ordem,ponto);r.latitude=a.latitude;r.longitude=a.longitude;
+                r.latitude=a.latitude;r.longitude=a.longitude;
                 r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
             }
             o.revisarOrdem(jsonOrdem(pontos));

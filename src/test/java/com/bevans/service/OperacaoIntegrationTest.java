@@ -46,9 +46,9 @@ class OperacaoIntegrationTest {
     @Autowired PosicaoViagemService gpsViagem;@Autowired ContextoProximidadeService contextoProximidade;
     @Autowired CancelamentoViagemService cancelamentoViagem;@Autowired TurmaService turmaService;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;
-    private record Cenario(Turma turma,Usuario dono,Usuario aluno){}
-    private Usuario usuario(String tipo){String id=UUID.randomUUID().toString();var u=new Usuario();u.setNome(id);u.setTelefone(id);u.setEmail(id+"@test.invalid");u.setFirebaseUid(id);u.setTipo(tipo);return usuarios.save(u);}
-    private Cenario cenario(){
+    record Cenario(Turma turma,Usuario dono,Usuario aluno){}
+    Usuario usuario(String tipo){String id=UUID.randomUUID().toString();var u=new Usuario();u.setNome(id);u.setTelefone(id);u.setEmail(id+"@test.invalid");u.setFirebaseUid(id);u.setTipo(tipo);return usuarios.save(u);}
+    Cenario cenario(){
         var d=usuario("MOTORISTA");var a=usuario("PASSAGEIRO");var t=new Turma();t.setNome("Operação");t.setMotorista(d);t.setCapacidade(12);t.setOrigemNome("Garagem");t.setOrigemLatitude(-8.0);t.setOrigemLongitude(-35.0);t.setDestinoNome("Campus");t.setDestinoLatitude(-8.3);t.setDestinoLongitude(-35.3);t=turmas.save(t);
         var v=new AlunoTurma();v.setTurma(t);v.setAluno(a);v.setStatus("APROVADO");vinculos.save(v);
         var e=new Endereco();e.setUsuario(a);e.setLatitude(-8.1);e.setLongitude(-35.1);e=enderecos.save(e);var f=new Endereco();f.setUsuario(a);f.setLatitude(-8.2);f.setLongitude(-35.2);f=enderecos.save(f);
@@ -63,7 +63,7 @@ class OperacaoIntegrationTest {
         p.setEnderecoIda(ida);p.setEnderecoVolta(volta);presencas.save(p);
         return a;
     }
-    private Long iniciar(Cenario c,String s){viagens.iniciarRota(c.turma().getId(),s);var v=viagemRepo.findFirstByTurmaIdAndStatus(c.turma().getId(),"EM_ANDAMENTO").orElseThrow();assertEquals(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS),v.getIniciadaEm());return v.getId();}
+    Long iniciar(Cenario c,String s){viagens.iniciarRota(c.turma().getId(),s);var v=viagemRepo.findFirstByTurmaIdAndStatus(c.turma().getId(),"EM_ANDAMENTO").orElseThrow();assertEquals(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS),v.getIniciadaEm());return v.getId();}
     private Long iniciarPublica(Cenario c,String sentido,Long rotaId){
         viagens.iniciarRota(c.turma().getId(),sentido,"PUBLICA",rotaId);
         return viagemRepo.findFirstByTurmaIdAndStatus(c.turma().getId(),"EM_ANDAMENTO").orElseThrow().getId();

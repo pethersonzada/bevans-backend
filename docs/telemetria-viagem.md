@@ -1,6 +1,6 @@
 # Telemetria de viagem — etapa 02
 
-A migration 028 em docs/migrations/028-telemetria-viagem.sql segue o
+A migration 031 em docs/migrations/031-telemetria-viagem.sql segue o
 mecanismo SQL sequencial existente (o projeto não usa Flyway). Aplicar antes
 do JAR, conferir privilégios da role e preservar a tabela em rollback.
 Não há backfill fictício de viagens encerradas, coordenadas ou respostas Mapbox.
@@ -40,5 +40,5 @@ A diferença previsto/realizado não comprova economia causal do refinamento.
 Comparar viagens equivalentes e qualidade/cobertura antes de tirar conclusões.
 
 Testes H2 e PostgreSQL existentes executam a nova cobertura de GPS, revisão e
-cancelamento; o teste UpgradeMainSchemaPostgresIT aplica 028 e valida o
+cancelamento; o teste UpgradeMainSchemaPostgresIT aplica 031 e valida o
 mapeamento Hibernate. Não executar scripts de teste em produção.

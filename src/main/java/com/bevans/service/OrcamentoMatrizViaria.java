@@ -23,6 +23,7 @@ public class OrcamentoMatrizViaria {
     private final long alerta;
     @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:9000}") private long directionsMes=9000;
     @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:300}") private long directionsDia=300;
+    @Value("${APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS:48}") private long directionsViagem=48;
     @Value("${APP_MAPBOX_MATRIX_DAILY_ELEMENTS:3000}") private long matrixDia=3000;
 
     public static final class Indisponivel extends ResponseStatusException {
@@ -70,17 +71,24 @@ public class OrcamentoMatrizViaria {
     /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
     @Transactional(propagation=Propagation.MANDATORY)
     public long reservarNavegacao(Long viagem){
+        if(directionsViagem<1||directionsViagem>10000)throw new Indisponivel("ContadorIndisponivel",60);
         var agora=java.sql.Timestamp.from(clock.instant());
         var valores=jdbc.queryForList("""
             INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em) VALUES (?,1,?)
             ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,proxima_consulta_em=EXCLUDED.proxima_consulta_em
-            WHERE n.consultas<12 AND n.proxima_consulta_em<=? RETURNING consultas
-            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),agora);
+            WHERE n.consultas<? AND n.proxima_consulta_em<=? RETURNING consultas
+            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),directionsViagem,agora);
         if(valores.isEmpty()){
             Long n=jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=?",Long.class,viagem);
-            throw new Indisponivel(n!=null&&n>=12?"Orcamento":"EmCurso",n!=null&&n>=12?0:15);
+            throw new Indisponivel(n!=null&&n>=directionsViagem?"Orcamento":"EmCurso",n!=null&&n>=12?0:15);
         }
-        reservarDirectionsGlobal();
+        try{reservarDirectionsGlobal();}
+        catch(Indisponivel e){
+            // Cota global não encerra a capacidade de navegar nesta viagem.
+            // A transação inteira reverte, inclusive a reserva por viagem.
+            if("Orcamento".equals(e.codigo()))throw new Indisponivel("OrcamentoGlobal",60);
+            throw e;
+        }
         return valores.getFirst();
     }
     @Transactional(propagation=Propagation.REQUIRES_NEW)

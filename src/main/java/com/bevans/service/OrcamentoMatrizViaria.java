@@ -21,6 +21,79 @@ public class OrcamentoMatrizViaria {
     private final Clock clock;
     private final long limite;
     private final long alerta;
+    @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:9000}") private long directionsMes=9000;
+    @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:300}") private long directionsDia=300;
+    @Value("${APP_MAPBOX_MATRIX_DAILY_ELEMENTS:3000}") private long matrixDia=3000;
+
+    public static final class Indisponivel extends ResponseStatusException {
+        private final String codigo;
+        private final long espera;
+        Indisponivel(String codigo,long espera) {
+            super(HttpStatus.SERVICE_UNAVAILABLE,"Roteamento viário temporariamente indisponível.");
+            this.codigo=codigo;this.espera=espera;
+        }
+        public String codigo(){return codigo;}
+        public long espera(){return espera;}
+    }
+    private java.sql.Date dia(){return java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)));}
+    private java.sql.Date mes(){return java.sql.Date.valueOf(dia().toLocalDate().withDayOfMonth(1));}
+    private void exigirDisponivel(String produto){
+        var agora=clock.instant();
+        var limites=jdbc.queryForList("SELECT ate FROM mapbox_suspensao WHERE produto=?",java.sql.Timestamp.class,produto);
+        if(!limites.isEmpty()&&limites.getFirst().toInstant().isAfter(agora))
+            throw new Indisponivel("Limite",Math.max(1,java.time.Duration.between(agora,limites.getFirst().toInstant()).toSeconds()+1));
+    }
+    private void reservarDia(String produto,long quantidade,long teto){
+        if(teto<1||quantidade>teto)throw new Indisponivel("Orcamento",0);
+        var valores=jdbc.queryForList("""
+            INSERT INTO consumo_mapbox_diario AS c(dia,produto,quantidade) VALUES (?,?,?)
+            ON CONFLICT(dia,produto) DO UPDATE SET quantidade=c.quantidade+EXCLUDED.quantidade
+            WHERE c.quantidade+EXCLUDED.quantidade<=? RETURNING quantidade
+            """,Long.class,dia(),produto,quantidade,teto);
+        if(valores.isEmpty())throw new Indisponivel("Orcamento",0);
+    }
+    private void reservarDirectionsGlobal(){
+        exigirDisponivel("DIRECTIONS");
+        if(directionsMes<1)throw new Indisponivel("Orcamento",0);
+        var valores=jdbc.queryForList("""
+            INSERT INTO consumo_matriz_viaria AS c(mes,modalidade,elementos) VALUES (?,'DIRECTIONS_TOTAL',1)
+            ON CONFLICT(mes,modalidade) DO UPDATE SET elementos=c.elementos+1
+            WHERE c.elementos<? RETURNING elementos
+            """,Long.class,mes(),directionsMes);
+        if(valores.isEmpty())throw new Indisponivel("Orcamento",0);
+        reservarDia("DIRECTIONS",1,directionsDia);
+    }
+    /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public long reservarNavegacao(Long viagem){
+        var agora=java.sql.Timestamp.from(clock.instant());
+        var valores=jdbc.queryForList("""
+            INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em) VALUES (?,1,?)
+            ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,proxima_consulta_em=EXCLUDED.proxima_consulta_em
+            WHERE n.consultas<12 AND n.proxima_consulta_em<=? RETURNING consultas
+            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),agora);
+        if(valores.isEmpty()){
+            Long n=jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=?",Long.class,viagem);
+            throw new Indisponivel(n!=null&&n>=12?"Orcamento":"EmCurso",n!=null&&n>=12?0:15);
+        }
+        reservarDirectionsGlobal();
+        return valores.getFirst();
+    }
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void suspender(String produto,String retryAfter){
+        if(!"MATRIX".equals(produto)&&!"DIRECTIONS".equals(produto))throw new IllegalArgumentException("Produto inválido.");
+        long segundos=60;
+        try{segundos=Long.parseLong(retryAfter);}
+        catch(RuntimeException ex){
+            try{segundos=java.time.Duration.between(clock.instant(),java.time.ZonedDateTime.parse(retryAfter,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()).toSeconds()+1;}
+            catch(RuntimeException ignorado){}
+        }
+        var ate=java.sql.Timestamp.from(clock.instant().plusSeconds(Math.max(1,Math.min(86400,segundos))));
+        jdbc.update("""
+            INSERT INTO mapbox_suspensao AS s(produto,ate) VALUES (?,?)
+            ON CONFLICT(produto) DO UPDATE SET ate=GREATEST(s.ate,EXCLUDED.ate)
+            """,produto,ate);
+    }
 
     OrcamentoMatrizViaria(JdbcTemplate jdbc, Clock clock,
             @Value("${APP_MAPBOX_MATRIX_MONTHLY_ELEMENTS:90000}") long limite,
@@ -46,6 +119,7 @@ public class OrcamentoMatrizViaria {
 
     private void reservarDirections(String chave, int limiteMensal) {
         if (limiteMensal < 1) throw new IllegalArgumentException("Orçamento Directions inválido.");
+        reservarDirectionsGlobal();
         var mes = java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)).withDayOfMonth(1));
         var totais = jdbc.queryForList("""
                 INSERT INTO consumo_matriz_viaria AS consumo (mes, modalidade, elementos)
@@ -62,6 +136,7 @@ public class OrcamentoMatrizViaria {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reservar(Modalidade modalidade, int elementos) {
         if (elementos < 2 || elementos > 625) throw new IllegalArgumentException("Quantidade de elementos inválida.");
+        exigirDisponivel("MATRIX");
         var mes = java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)).withDayOfMonth(1));
         var totais = jdbc.queryForList("""
                 INSERT INTO consumo_matriz_viaria AS consumo (mes, modalidade, elementos)
@@ -76,6 +151,7 @@ public class OrcamentoMatrizViaria {
                 INSERT INTO consumo_matriz_viaria AS consumo (mes, modalidade, elementos) VALUES (?, ?, ?)
                 ON CONFLICT (mes, modalidade) DO UPDATE SET elementos = consumo.elementos + EXCLUDED.elementos
                 """, mes, modalidade.name(), elementos);
+        reservarDia("MATRIX",elementos,matrixDia);
         long total = totais.getFirst();
         if (total >= alerta && total - elementos < alerta) {
             log.warn("matrix_orcamento mes={} elementos_reservados={} limite={}", mes, total, limite);

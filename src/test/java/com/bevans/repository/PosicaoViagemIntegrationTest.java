@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.sql.init.mode=never"})
-@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,PosicaoViagemService.class,ViagemService.class,PosicaoViagemIntegrationTest.Tempo.class})
+@Import({PlanejamentoLogistico.class,MatrizViariaMapbox.class,OrcamentoMatrizViaria.class,PosicaoViagemService.class,TelemetriaViagemService.class,ViagemService.class,PosicaoViagemIntegrationTest.Tempo.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class PosicaoViagemIntegrationTest {
     static class Relogio extends Clock {
@@ -34,6 +34,7 @@ class PosicaoViagemIntegrationTest {
     @Autowired TurmaRepository turmas;
     @Autowired AlunoTurmaRepository vinculos;
     @Autowired PosicaoViagemRepository posicoes;
+    @Autowired TelemetriaViagemRepository telemetrias;
     @Autowired PresencaRepository presencas;
     @Autowired Clock clock;
     private Relogio relogio(){return (Relogio)clock;}
@@ -92,6 +93,39 @@ class PosicaoViagemIntegrationTest {
         assertEquals("confirmada",posicoes.findById(c.viagem()).orElseThrow().getAmostraId());
         assertEquals(-8.0001,service.consultar(c.viagem(),c.passageiro()).latitude());
     }
+    @Test void telemetriaPersisteSomenteGpsAceitoEFinalizaMesmoComLacunas(){
+        var c=cenario();
+        var a=new PosicaoRequest("t1",-8.1,-35.1,clock.instant(),5.0,0.0);
+        service.enviar(c.viagem(),c.motorista(),a);
+        service.enviar(c.viagem(),c.motorista(),a);
+        relogio().agora=clock.instant().plusSeconds(5);
+        var b=new PosicaoRequest("t2",-8.0995,-35.1,clock.instant(),5.0,11.0);
+        service.enviar(c.viagem(),c.motorista(),b);
+        relogio().agora=clock.instant().plusSeconds(5);
+        var salto=new PosicaoRequest("salto-t",-8.0,-35.1,clock.instant(),5.0,0.0);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),salto)).getStatusCode().value());
+        var antes=telemetrias.findById(c.viagem()).orElseThrow();
+        assertEquals(2,antes.getAmostrasAceitas());assertEquals(1,antes.getAmostrasRejeitadas());
+        assertEquals(55.6,antes.getDistanciaRealMetros(),0.2);
+        relogio().agora=clock.instant().plusSeconds(31);
+        var primeiro=new PosicaoRequest("reancora1",-8.0,-35.1,clock.instant(),5.0,0.0);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->service.enviar(c.viagem(),c.motorista(),primeiro)).getStatusCode().value());
+        relogio().agora=clock.instant().plusSeconds(5);
+        service.enviar(c.viagem(),c.motorista(),new PosicaoRequest("reancora2",-8.0,-35.1,clock.instant(),5.0,0.0));
+        relogio().agora=clock.instant().plusSeconds(5);
+        service.enviar(c.viagem(),c.motorista(),new PosicaoRequest("t3",-8.00001,-35.1,clock.instant(),5.0,0.0));
+        relogio().agora=clock.instant().plusSeconds(5);
+        viagens.encerrarRota(c.turma());
+        var fim=telemetrias.findById(c.viagem()).orElseThrow();
+        assertEquals(4,fim.getAmostrasAceitas());assertEquals(2,fim.getAmostrasRejeitadas());
+        assertEquals(55.6,fim.getDistanciaRealMetros(),0.2);
+        assertEquals(5,fim.getTempoEmMovimentoSegundos(),0.01);
+        assertEquals(5,fim.getTempoParadoSegundos(),0.01);
+        assertEquals(fim.getDuracaoRealSegundos(),fim.getTempoEmMovimentoSegundos()+fim.getTempoParadoSegundos()+fim.getTempoSemGpsSegundos(),0.01);
+        assertEquals("FINALIZADA",fim.getEstadoFinal());assertNotNull(fim.getFinalizadaEm());
+        assertNull(service.consultar(c.viagem(),c.passageiro()).latitude());
+        assertNull(fim.getConsultasDirections());
+    }
     @Test void restringeDonoPassageiroETitularidadeDaViagem(){
         var c=cenario();var outro=cenario();
         assertThrows(AccessDeniedException.class,()->service.enviar(c.viagem(),c.passageiro(),amostra("a")));
@@ -134,6 +168,7 @@ class PosicaoViagemIntegrationTest {
             var b=pool.submit(()->{inicio.await();viagens.encerrarRota(c.turma());return true;});inicio.countDown();a.get(15,TimeUnit.SECONDS);b.get(15,TimeUnit.SECONDS);
             assertEquals("FINALIZADA",service.consultar(c.viagem(),c.passageiro()).estado());
             assertTrue(posicoes.findById(c.viagem()).map(p->p.getLatitude()==null).orElse(true));
+            assertEquals("FINALIZADA",telemetrias.findById(c.viagem()).orElseThrow().getEstadoFinal());
         }finally{pool.shutdownNow();}
     }
 }

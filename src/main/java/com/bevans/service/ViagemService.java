@@ -19,6 +19,7 @@ public class ViagemService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private java.time.Clock clock=java.time.Clock.system(java.time.ZoneId.of("America/Recife"));
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
     private final ViagemRepository viagemRepository;
     private final TurmaRepository turmaRepository;
     private final com.bevans.repository.PosicaoViagemRepository posicoes;
@@ -188,6 +189,7 @@ public class ViagemService {
         if (viagemAtiva.isPresent()) {
             Viagem viagem = viagemAtiva.get();
             if(publisher!=null)publisher.publishEvent(new EventosDeViagem.Viagem("VALIDAR_FIM",viagem.getId()));
+            if (telemetria != null) telemetria.finalizar(viagem,clock.instant(),"FINALIZADA");
             viagem.setStatus("FINALIZADA");
             posicoes.findById(viagem.getId()).ifPresent(p->{p.limpar();posicoes.save(p);});
             viagemRepository.save(viagem);

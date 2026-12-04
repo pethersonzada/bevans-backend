@@ -628,7 +628,9 @@ public class OperacaoService {
         if(r!=null&&r.latitude==a.getLatitude()&&r.longitude==a.getLongitude())throw conflito("Este ponto já consta no roteiro.");
         var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.enderecoId=a.getId();
         nova.enderecoNome=nomeEndereco(a);nova.latitude=a.getLatitude();nova.longitude=a.getLongitude();nova.criadaEm=clock.instant();
-        return itemAlteracao(alteracoes.saveAndFlush(nova),r==null);
+        alteracoes.saveAndFlush(nova);
+        avisoAlteracao(nova,r==null?"ALTERACAO_EMBARQUE_TARDIO":"ALTERACAO_ENDERECO",o.motorista.getId());
+        return itemAlteracao(nova,r==null);
     }
     @Transactional
     public AlteracaoViagemDTO.Item solicitarCancelamentoPresenca(Long ref,String uid){
@@ -651,7 +653,9 @@ public class OperacaoService {
         var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.cancelamento=true;
         nova.enderecoId=endereco.getId();nova.enderecoNome=nomeEndereco(endereco);
         nova.latitude=r.latitude;nova.longitude=r.longitude;nova.criadaEm=clock.instant();
-        return itemAlteracao(alteracoes.saveAndFlush(nova),false);
+        alteracoes.saveAndFlush(nova);
+        avisoAlteracao(nova,"ALTERACAO_CANCELAMENTO",o.motorista.getId());
+        return itemAlteracao(nova,false);
     }
     private void exigirCancelavel(OperacaoViagem o,RegistroOperacional r,List<RegistroOperacional> rs){
         if(r==null||r.estado!=EstadoOperacional.AGUARDANDO)throw conflito("Cancelamento disponível apenas antes do embarque.");
@@ -725,6 +729,7 @@ public class OperacaoService {
             if(a.cancelamento){
                 revogarPresenca(o,a,r,rs,uid);
                 a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+                avisoAlteracao(a,"ALTERACAO_APROVADA",a.aluno.getId());
                 return;
             }
             var endereco=enderecoAlteracao(a.enderecoId,a.aluno.getId(),true);
@@ -784,6 +789,10 @@ public class OperacaoService {
             registros.flush();operacoes.flush();
         }
         a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+        avisoAlteracao(a,decisao.aprovar()?"ALTERACAO_APROVADA":"ALTERACAO_RECUSADA",a.aluno.getId());
+    }
+    private void avisoAlteracao(AlteracaoViagem a,String tipo,Long destinatario){
+        publisher.publishEvent(new EventosDeViagem.Direto(tipo,"ALTERACAO_VIAGEM",a.id,destinatario,null,"ALTERACAO:"+a.id+":"+tipo));
     }
 
     private RegistroOperacional proprio(OperacaoViagem o,String uid){

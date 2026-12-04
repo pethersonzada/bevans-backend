@@ -24,7 +24,7 @@ public class TelemetriaViagem {
     @Column(nullable = false) private long amostrasAceitas;
     @Column(nullable = false) private long amostrasRejeitadas;
     @Column(nullable = false) private long revisoesRoteiro;
-    // Total desconhecido enquanto o cliente consultar Directions diretamente.
+    // Reservas de navegação observadas pelo gateway; não inclui clientes legados.
     private Long consultasDirections;
     private Long consultasDirectionsPlanejamento;
     private Instant ultimaAmostraEm;
@@ -87,6 +87,9 @@ public class TelemetriaViagem {
     public long getAmostrasAceitas(){return amostrasAceitas;}
     public long getAmostrasRejeitadas(){return amostrasRejeitadas;}
     public long getRevisoesRoteiro(){return revisoesRoteiro;}
+    public void registrarConsultasDirections(long total){
+        if(finalizadaEm==null)consultasDirections=total;
+    }
     public Long getConsultasDirections(){return consultasDirections;}
     public Long getConsultasDirectionsPlanejamento(){return consultasDirectionsPlanejamento;}
     public Instant getUltimaAmostraEm(){return ultimaAmostraEm;}

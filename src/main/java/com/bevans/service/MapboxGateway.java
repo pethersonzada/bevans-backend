@@ -1,0 +1,106 @@
+package com.bevans.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.StringJoiner;
+import java.util.concurrent.Semaphore;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+/** Fachada de navegação: reserva persistida antes do envio, sem armazenar resposta externa. */
+@Service
+public class MapboxGateway {
+    private final OperacaoService operacoes;
+    private final OrcamentoMatrizViaria orcamento;
+    private final HttpClient http;
+    private final String token;
+    private final boolean habilitado;
+    private final ObjectMapper json = new ObjectMapper();
+    private final Semaphore vagas = new Semaphore(4);
+    public enum Tentativa { RAIO, PADRAO }
+    public record Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados) {
+        @Override public String toString(){return "ResultadoMapbox[estado="+estado+",codigo="+codigo+"]";}
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,
+        @Value("${APP_MAPBOX_NAVIGATION_GATEWAY_ENABLED:false}") boolean habilitado,
+        @Value("${APP_MAPBOX_DIRECTIONS_TOKEN:${APP_MAPBOX_MATRIX_TOKEN:}}") String token){
+        this(operacoes,orcamento,habilitado,token,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+    MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http){
+        this.operacoes=operacoes;this.orcamento=orcamento;this.habilitado=habilitado;this.token=token.trim();this.http=http;
+    }
+    private Resultado local(String codigo,long revisao,Long consultas,long espera){
+        return new Resultado("LOCAL",codigo,revisao,consultas,espera,null);
+    }
+    private static boolean coordenadaValida(JsonNode c){
+        return c.isArray()&&c.size()==2&&c.get(0).isNumber()&&c.get(1).isNumber()&&
+            Double.isFinite(c.get(0).asDouble())&&Double.isFinite(c.get(1).asDouble())&&
+            Math.abs(c.get(0).asDouble())<=180&&Math.abs(c.get(1).asDouble())<=90;
+    }
+    private static boolean geometriaValida(JsonNode dados,int quantidade){
+        var rota=dados.path("routes").path(0);
+        var coords=rota.path("geometry").path("coordinates");
+        var legs=rota.path("legs");
+        if(!coords.isArray()||coords.size()<2||!legs.isArray()||legs.size()!=quantidade-1)return false;
+        for(var c:coords)if(!coordenadaValida(c))return false;
+        for(var p:dados.path("waypoints"))if(!coordenadaValida(p.path("location")))return false;
+        for(var leg:legs){
+            var d=leg.path("duration");
+            if(!d.isNumber()||!Double.isFinite(d.asDouble())||d.asDouble()<0)return false;
+        }
+        return true;
+    }
+    public Resultado navegar(Long viagem,String uid,long revisao,int inicio,int fim,Tentativa tentativa){
+        if(tentativa==null)throw new IllegalArgumentException("Informe a tentativa.");
+        OperacaoService.ReservaMapbox reserva;
+        // Valida autorização antes de emitir resposta degradada ou reservar.
+        boolean vaga=vagas.tryAcquire();
+        try {
+            try{reserva=operacoes.reservarMapbox(viagem,uid,revisao,inicio,fim,habilitado&&!token.isBlank()&&vaga);}
+            catch(OrcamentoMatrizViaria.Indisponivel ex){return local(!vaga&&habilitado&&!token.isBlank()?"EmCurso":ex.codigo(),revisao,null,!vaga?15:ex.espera());}
+            catch(org.springframework.dao.DataAccessException ex){return local("ContadorIndisponivel",revisao,null,30);}
+            try{
+                var coords=new StringJoiner(";");
+                for(var p:reserva.pontos())coords.add(p.longitude()+","+p.latitude());
+                String url="https://api.mapbox.com/directions/v5/mapbox/driving/"+coords+
+                    "?geometries=geojson&overview=full&steps=true&language=pt-BR&continue_straight=false";
+                if(tentativa==Tentativa.RAIO){
+                    int raio=reserva.origemGps()?Math.max(25,Math.min(100,(int)Math.ceil(reserva.precisao()*2.2))):6;
+                    url+="&radiuses="+raio+";unlimited".repeat(reserva.pontos().size()-1);
+                }
+                url+="&access_token="+URLEncoder.encode(token,StandardCharsets.UTF_8);
+                var req=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8)).GET().build();
+                var futuro=http.sendAsync(req,HttpResponse.BodyHandlers.ofString());
+                HttpResponse<String> resp;
+                try{resp=futuro.get(8,java.util.concurrent.TimeUnit.SECONDS);}
+                finally{if(!futuro.isDone())futuro.cancel(true);}
+                if(resp.statusCode()==429){
+                    orcamento.suspender("DIRECTIONS",resp.headers().firstValue("Retry-After").orElse(""));
+                    return local("Limite",revisao,reserva.consultas(),Math.max(15,orcamento.segundosSuspensao("DIRECTIONS")));
+                }
+                if(resp.statusCode()==401||resp.statusCode()==403)return local("SemAcesso",revisao,reserva.consultas(),60);
+                if(resp.statusCode()>=500)return local("Servidor",revisao,reserva.consultas(),30);
+                var dados=json.readTree(resp.body());
+                String codigo=dados.path("code").asText();
+                if("NoRoute".equals(codigo)||"NoSegment".equals(codigo)||"InvalidInput".equals(codigo))
+                    return local(codigo,revisao,reserva.consultas(),15);
+                if(resp.statusCode()!=200||!"Ok".equals(codigo)||!dados.path("routes").isArray()||
+                    dados.path("routes").isEmpty()||!dados.path("waypoints").isArray()||
+                    dados.path("waypoints").size()!=reserva.pontos().size()||!geometriaValida(dados,reserva.pontos().size()))
+                    return local("RespostaInvalida",revisao,reserva.consultas(),30);
+                // Não encaminha mensagens de erro, cabeçalhos, URL ou token do provedor.
+                var permitido=json.createObjectNode();
+                permitido.put("code","Ok");permitido.set("routes",dados.path("routes"));permitido.set("waypoints",dados.path("waypoints"));
+                return new Resultado("VIARIA","Ok",revisao,reserva.consultas(),15,permitido);
+            }catch(InterruptedException ex){Thread.currentThread().interrupt();return local("Cancelada",revisao,reserva.consultas(),15);}
+            catch(Exception ex){return local("Rede",revisao,reserva.consultas(),30);}
+        }finally{if(vaga)vagas.release();}
+    }
+}

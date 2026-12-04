@@ -31,6 +31,8 @@ class OrcamentoMatrizPostgresIT {
         try {
             try (var conexao = fonte.getConnection()) {
                 ScriptUtils.executeSqlScript(conexao, new FileSystemResource("docs/migrations/026-orcamento-matriz.sql"));
+                jdbc.execute("CREATE TABLE viagem(id bigint PRIMARY KEY)");
+                ScriptUtils.executeSqlScript(conexao, new FileSystemResource("docs/migrations/032-gateway-mapbox.sql"));
             }
             var tx = new TransactionTemplate(new DataSourceTransactionManager(fonte));
             var reserva = new TransactionTemplate(tx.getTransactionManager());

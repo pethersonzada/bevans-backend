@@ -233,6 +233,7 @@ public class MatrizViariaMapbox {
             if (resposta.statusCode() != 200) {
                 if (resposta.statusCode() == 429) {
                     suspender(resposta.headers().firstValue("Retry-After").orElse(""), 60);
+                    if (orcamento != null) orcamento.suspender("MATRIX",resposta.headers().firstValue("Retry-After").orElse(""));
                 } else if (resposta.statusCode() >= 500) {
                     suspender("", 5);
                 } else if (resposta.statusCode() == 401 || resposta.statusCode() == 403) {

@@ -58,12 +58,18 @@ class MapboxGatewayTest {
         autorizar(1);resposta(200,"{\"code\":\"NoSegment\",\"message\":\"privado\"}",null);
         var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
         assertEquals("NoSegment",r.codigo());assertNull(r.dados());
-        autorizar(2);resposta(200,"{\"code\":\"Ok\",\"routes\":[{}],\"waypoints\":[{},{},{}],\"message\":\"privado\"}",null);
+        autorizar(2);resposta(200,"{\"code\":\"Ok\",\"routes\":[{\"geometry\":{\"coordinates\":[[-35,-8],[-35.1,-8.1],[-35.2,-8.2]]},\"legs\":[{\"duration\":10},{\"duration\":20}]}],\"waypoints\":[{\"location\":[-35,-8]},{\"location\":[-35.1,-8.1]},{\"location\":[-35.2,-8.2]}],\"message\":\"privado\"}",null);
         var s=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.PADRAO);
         assertEquals("VIARIA",s.estado());assertEquals(2L,s.consultasDirections());
         assertFalse(s.dados().has("message"));assertFalse(s.toString().contains("privado"));
         verify(operacoes,times(2)).reservarMapbox(1L,"dono",3,1,2,true);
         verify(http,times(2)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
+    @Test void geometriaIncompletaDegradaSemRetry(){
+        autorizar(6);resposta(200,"{\"code\":\"Ok\",\"routes\":[{}],\"waypoints\":[{},{},{}]}",null);
+        var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.PADRAO);
+        assertEquals("LOCAL",r.estado());assertEquals("RespostaInvalida",r.codigo());assertNull(r.dados());
+        verify(http,times(1)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
     }
     @Test void falhaRedeMantemReservaEDegrada(){
         autorizar(5);

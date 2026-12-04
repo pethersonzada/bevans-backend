@@ -39,6 +39,24 @@ public class MapboxGateway {
     private Resultado local(String codigo,long revisao,Long consultas,long espera){
         return new Resultado("LOCAL",codigo,revisao,consultas,espera,null);
     }
+    private static boolean coordenadaValida(JsonNode c){
+        return c.isArray()&&c.size()==2&&c.get(0).isNumber()&&c.get(1).isNumber()&&
+            Double.isFinite(c.get(0).asDouble())&&Double.isFinite(c.get(1).asDouble())&&
+            Math.abs(c.get(0).asDouble())<=180&&Math.abs(c.get(1).asDouble())<=90;
+    }
+    private static boolean geometriaValida(JsonNode dados,int quantidade){
+        var rota=dados.path("routes").path(0);
+        var coords=rota.path("geometry").path("coordinates");
+        var legs=rota.path("legs");
+        if(!coords.isArray()||coords.size()<2||!legs.isArray()||legs.size()!=quantidade-1)return false;
+        for(var c:coords)if(!coordenadaValida(c))return false;
+        for(var p:dados.path("waypoints"))if(!coordenadaValida(p.path("location")))return false;
+        for(var leg:legs){
+            var d=leg.path("duration");
+            if(!d.isNumber()||!Double.isFinite(d.asDouble())||d.asDouble()<0)return false;
+        }
+        return true;
+    }
     public Resultado navegar(Long viagem,String uid,long revisao,int inicio,int fim,Tentativa tentativa){
         if(tentativa==null)throw new IllegalArgumentException("Informe a tentativa.");
         OperacaoService.ReservaMapbox reserva;
@@ -46,7 +64,7 @@ public class MapboxGateway {
         boolean vaga=vagas.tryAcquire();
         try {
             try{reserva=operacoes.reservarMapbox(viagem,uid,revisao,inicio,fim,habilitado&&!token.isBlank()&&vaga);}
-            catch(OrcamentoMatrizViaria.Indisponivel ex){return local(ex.codigo(),revisao,null,ex.espera());}
+            catch(OrcamentoMatrizViaria.Indisponivel ex){return local(!vaga&&habilitado&&!token.isBlank()?"EmCurso":ex.codigo(),revisao,null,!vaga?15:ex.espera());}
             catch(org.springframework.dao.DataAccessException ex){return local("ContadorIndisponivel",revisao,null,30);}
             try{
                 var coords=new StringJoiner(";");
@@ -75,7 +93,7 @@ public class MapboxGateway {
                     return local(codigo,revisao,reserva.consultas(),15);
                 if(resp.statusCode()!=200||!"Ok".equals(codigo)||!dados.path("routes").isArray()||
                     dados.path("routes").isEmpty()||!dados.path("waypoints").isArray()||
-                    dados.path("waypoints").size()!=reserva.pontos().size())
+                    dados.path("waypoints").size()!=reserva.pontos().size()||!geometriaValida(dados,reserva.pontos().size()))
                     return local("RespostaInvalida",revisao,reserva.consultas(),30);
                 // Não encaminha mensagens de erro, cabeçalhos, URL ou token do provedor.
                 var permitido=json.createObjectNode();

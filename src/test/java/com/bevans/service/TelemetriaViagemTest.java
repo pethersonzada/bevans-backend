@@ -65,7 +65,7 @@ class TelemetriaViagemTest {
         long[] instantes={0,5,10,15,50,55};
         double[] precisao={5,5,40,5,5,5};
         for(int i=0;i<lat.length;i++){
-            var d=new PosicaoRequest("fix"+i,lat[i],-35,t(instantes[i]),precisao[i],null);
+            var d=new PosicaoRequest("fix"+i,lat[i],-35.0,t(instantes[i]),precisao[i],null);
             servico.aceitar(v,anterior,new RegrasGps.Validada(d,t(instantes[i]),true));
             anterior.atualizar(1L,d,t(instantes[i]));
         }

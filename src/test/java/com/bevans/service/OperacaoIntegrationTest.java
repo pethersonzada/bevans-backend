@@ -71,8 +71,71 @@ class OperacaoIntegrationTest {
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
 
+    private Usuario ausenteParaInsercao(Cenario c,double latitude){
+        var a=passageiroAdicional(c,latitude);
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(a.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        p.setStatus("NAO_VOU");presencas.saveAndFlush(p);return a;
+    }
+    @Test void insercaoTardiaNoMeioPreservaProximaERevalidaCapacidadeNaAprovacao(){
+        var c=cenario();var b=passageiroAdicional(c,-8.16);var z=passageiroAdicional(c,-8.23);
+        var x=ausenteParaInsercao(c,-8.13);var y=ausenteParaInsercao(c,-8.19);
+        c.turma().setCapacidade(4);turmas.saveAndFlush(c.turma());
+        Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
+        var original=service.roteiroViagem(id,dono);
+        assertEquals(c.aluno().getId(),original.get(1).passageiros().getFirst().getId());
+        assertEquals(b.getId(),original.get(2).passageiros().getFirst().getId());
+        assertEquals(z.getId(),original.get(3).passageiros().getFirst().getId());
+        var px=presencas.findByUsuarioIdAndTurmaIdAndData(x.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var py=presencas.findByUsuarioIdAndTurmaIdAndData(y.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,x.getFirebaseUid(),new AlteracaoViagemDTO.Pedido(px.getEnderecoIda().getId()));
+        var segundo=service.solicitarAlteracao(id,y.getFirebaseUid(),new AlteracaoViagemDTO.Pedido(py.getEnderecoIda().getId()));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-insercao",-8.05,-35.05,clock.instant(),5.0,0.0));
+        org.mockito.Mockito.clearInvocations(matrizViaria);
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        org.mockito.Mockito.verifyNoInteractions(matrizViaria);
+        var atual=service.roteiroViagem(id,dono);
+        assertEquals(List.of(c.aluno().getId(),x.getId(),b.getId(),z.getId()),atual.subList(1,atual.size()-1).stream().map(p->p.passageiros().getFirst().getId()).toList());
+        assertEquals(original.getFirst(),atual.getFirst());assertEquals(original.getLast(),atual.getLast());
+        var op=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow();
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(op.id);
+        for(int i=0;i<rs.size();i++)assertEquals(i+1,rs.get(i).ordem);
+        assertEquals(1,op.getOrdemRevisao());
+        assertEquals(1,telemetrias.findById(id).orElseThrow().getRevisoesRoteiro());
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,segundo.id(),dono,new AlteracaoViagemDTO.Decisao(true))).getStatusCode().value());
+        assertEquals(4,service.painel(TipoOperacao.VIAGEM,id,dono).contadores().esperados());
+        assertEquals(1,telemetrias.findById(id).orElseThrow().getRevisoesRoteiro());
+    }
+    @Test void proximaParadaNaoPodeSerRemovidaParaAlterarEndereco(){
+        var c=cenario();passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");
+        String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("protegida",-8.05,-35.05,clock.instant(),5.0,0.0));
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true))).getStatusCode().value());
+        assertEquals(-8.1,service.roteiroViagem(id,dono).get(1).latitude());
+        assertEquals(0,service.painel(TipoOperacao.VIAGEM,id,dono).ordemRevisao());
+        assertEquals(0,telemetrias.findById(id).orElseThrow().getRevisoesRoteiro());
+        assertEquals("PENDENTE",service.minhaAlteracao(id,aluno).solicitacao().estado());
+    }
+    @Test void mudancaDeEnderecoReinsereNoSufixoEAtualizaOrdens(){
+        var c=cenario();var b=passageiroAdicional(c,-8.16);var z=passageiroAdicional(c,-8.23);Long id=iniciar(c,"IDA");
+        String dono=c.dono().getFirebaseUid();
+        var endereco=new Endereco();endereco.setUsuario(b);endereco.setLatitude(-8.27);endereco.setLongitude(-35.26);endereco=enderecos.saveAndFlush(endereco);
+        var pedido=service.solicitarAlteracao(id,b.getFirebaseUid(),new AlteracaoViagemDTO.Pedido(endereco.getId()));
+        gpsViagem.enviar(id,dono,new PosicaoRequest("parado-reinsere",-8.05,-35.05,clock.instant(),5.0,0.0));
+        org.mockito.Mockito.clearInvocations(matrizViaria);
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
+        org.mockito.Mockito.verifyNoInteractions(matrizViaria);
+        var atual=service.roteiroViagem(id,dono);
+        assertEquals(List.of(c.aluno().getId(),z.getId(),b.getId()),atual.subList(1,atual.size()-1).stream().map(p->p.passageiros().getFirst().getId()).toList());
+        assertEquals(-8.27,atual.get(3).latitude());
+        assertEquals(2,service.minha(id,z.getFirebaseUid()).ordem());
+        assertEquals(3,service.minha(id,b.getFirebaseUid()).ordem());
+        assertEquals(1,telemetrias.findById(id).orElseThrow().getRevisoesRoteiro());
+    }
+
     @Test void telemetriaOriginalImutavelRevisaoECancelamentoAtomico(){
-        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var c=cenario();var comprometido=passageiroAdicional(c,-8.05);Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
         var original=telemetrias.findById(id).orElseThrow();
         assertTrue(original.getDistanciaPrevistaMetros()>0);
         assertTrue(original.getDuracaoPrevistaSegundos()>0);
@@ -105,19 +168,21 @@ class OperacaoIntegrationTest {
     }
 
     @Test void pedidoAtivoExigeMotoristaParadoEAtualizaSnapshotEPresencaSemAlterarOriginal(){
-        var c=cenario();Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
+        var c=cenario();var comprometido=passageiroAdicional(c,-8.05);Long id=iniciar(c,"IDA");String aluno=c.aluno().getFirebaseUid(),dono=c.dono().getFirebaseUid();
         var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
         Long novo=p.getEnderecoVolta().getId();
         var pedido=service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(novo));
         assertEquals(pedido.id(),service.solicitarAlteracao(id,aluno,new AlteracaoViagemDTO.Pedido(novo)).id());
         assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).alteracoesPendentes());
-        assertEquals(-8.1,service.roteiroViagem(id,dono).get(1).latitude());
+        assertEquals(comprometido.getId(),service.roteiroViagem(id,dono).get(1).passageiros().getFirst().getId());
+        assertEquals(-8.1,service.roteiroViagem(id,dono).get(2).latitude());
         assertThrows(AccessDeniedException.class,()->service.decidirAlteracao(id,pedido.id(),aluno,new AlteracaoViagemDTO.Decisao(true)));
         assertThrows(ResponseStatusException.class,()->service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true)));
         gpsViagem.enviar(id,dono,new PosicaoRequest("parado-alteracao",-8.05,-35.05,clock.instant(),5.0,0.0));
         service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(true));
-        assertEquals(-8.2,service.roteiroViagem(id,dono).get(1).latitude());
-        assertEquals(-8.2,service.rotaAtiva(c.turma().getId(),"IDA").getFirst().getLatitude());
+        assertEquals(comprometido.getId(),service.roteiroViagem(id,dono).get(1).passageiros().getFirst().getId());
+        assertEquals(-8.2,service.roteiroViagem(id,dono).get(2).latitude());
+        assertEquals(-8.2,service.rotaAtiva(c.turma().getId(),"IDA").stream().filter(a->a.getId().equals(c.aluno().getId())).findFirst().orElseThrow().getLatitude());
         assertEquals(1,service.painel(TipoOperacao.VIAGEM,id,dono).ordemRevisao());
         assertEquals(0,service.painel(TipoOperacao.VIAGEM,id,dono).alteracoesPendentes());
         assertEquals("APROVADA",service.minhaAlteracao(id,aluno).solicitacao().estado());

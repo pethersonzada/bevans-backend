@@ -31,6 +31,7 @@ public class EntregaPushService {
         if(ContextoProximidadeService.TIPOS.contains(n.tipo)&&!proximidade.valido(n.operacaoId,n.registroId,n.tipo,n.criadaEm))return false;
         if(n.operacaoId==null)return autorizacao.direto(n.contextoTipo,n.contextoId,n.tipo,n.usuarioId,null);
         var op=operacoes.findById(n.operacaoId).orElseThrow();
+        if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!op.motorista.getId().equals(op.viagem.getTurma().getMotorista().getId())))return false;
         return op.motorista.getId().equals(d.usuarioId)||(op.viagem!=null&&vinculos.existsByTurmaIdAndAlunoIdAndStatus(op.viagem.getTurma().getId(),d.usuarioId,"APROVADO"));
     }
     @Transactional public void concluir(Pedido p,PushGateway.Resultado resultado){

@@ -33,6 +33,7 @@ class OperacaoIntegrationTest {
     @Autowired ColetaPrivadaService coletas;@Autowired OperacaoViagemRepository operacoes;@Autowired RegistroOperacionalRepository registros;
     @Autowired ParadaPublicaRepository paradasPublicas;
     @Autowired RotaPublicaRepository rotasPublicasRepo;
+    @Autowired com.bevans.controller.RotaController rotaController;
     @Autowired NotificacaoService notificacoes;@Autowired NotificacaoRepository notificacaoRepo;
     @Autowired OutboxNotificacaoRepository outbox;@Autowired DispositivoNotificacaoService dispositivos;
     @Autowired DispositivoNotificacaoRepository dispositivoRepo;@Autowired EntregaPushService pushes;
@@ -71,6 +72,91 @@ class OperacaoIntegrationTest {
     }
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
+
+    @Test void presencaNotificaTitularComTotaisENaoRepeteSemMudanca(){
+        var c=cenario();var b=passageiroAdicional(c,-8.15);var outra=cenario();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var ctx=org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+            c.aluno().getFirebaseUid(),null,List.of()));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+        try{
+            rotaController.confirmarPresenca(c.aluno().getId(),c.turma().getId(),"IDA",p.getEnderecoIda().getId(),null);
+            rotaController.confirmarPresenca(c.aluno().getId(),c.turma().getId(),"IDA",p.getEnderecoIda().getId(),null);
+            distribuir();
+            var avisos=notificacoes.listar(c.dono().getFirebaseUid(),0,50).stream().filter(n->n.tipo().equals("PRESENCA_ALTERADA")).toList();
+            assertEquals(1,avisos.size());assertTrue(avisos.getFirst().mensagem().contains(c.aluno().getNome()));
+            assertTrue(avisos.getFirst().mensagem().contains("ida 2, volta 1"));
+            assertTrue(notificacoes.listar(outra.dono().getFirebaseUid(),0,50).isEmpty());
+            assertTrue(notificacoes.listar(b.getFirebaseUid(),0,50).isEmpty());
+            rotaController.confirmarPresenca(c.aluno().getId(),c.turma().getId(),"LIMPAR",null,null);
+            distribuir();
+            var retirada=notificacoes.listar(c.dono().getFirebaseUid(),0,50).getContent().getFirst();
+            assertTrue(retirada.mensagem().contains("ida 1, volta 1"));
+        }finally{org.springframework.security.core.context.SecurityContextHolder.clearContext();}
+    }
+    @Test void pedidosAtivosNotificamSomenteTitularEDecisaoUmaVez(){
+        var c=cenario();var b=passageiroAdicional(c,-8.17);var outro=cenario();
+        Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid(),uid=b.getFirebaseUid();
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(b.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,uid,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        assertEquals(pedido.id(),service.solicitarAlteracao(id,uid,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId())).id());
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_ENDERECO")).count());
+        assertTrue(notificacoes.listar(outro.dono().getFirebaseUid(),0,50).isEmpty());
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(false));
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(false));
+        distribuir();
+        assertEquals(1,notificacoes.listar(uid,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_RECUSADA")).count());
+        assertFalse(notificacoes.listar(c.aluno().getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("ALTERACAO_RECUSADA")));
+        var cancelamento=service.solicitarCancelamentoPresenca(id,uid);
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_CANCELAMENTO")).count());
+        gpsViagem.enviar(id,dono,new PosicaoRequest("cancelar-alerta",-8.05,-35.05,clock.instant(),5.0,0.0));
+        service.decidirAlteracao(id,cancelamento.id(),dono,new AlteracaoViagemDTO.Decisao(true,true));
+        distribuir();
+        assertEquals(1,notificacoes.listar(uid,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_APROVADA")).count());
+    }
+    @Test void embarqueTardioEInicioVoltaNaoAvisamAusenteAteAprovacao(){
+        var c=cenario();var b=passageiroAdicional(c,-8.17);var x=ausenteParaInsercao(c,-8.20);
+        Long id=iniciar(c,"VOLTA");String dono=c.dono().getFirebaseUid(),uid=x.getFirebaseUid();
+        distribuir();
+        assertTrue(notificacoes.listar(b.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VIAGEM_INICIADA")&&n.mensagem().contains("volta")));
+        assertTrue(notificacoes.listar(uid,0,50).isEmpty());
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(x.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+        var pedido=service.solicitarAlteracao(id,uid,new AlteracaoViagemDTO.Pedido(p.getEnderecoVolta().getId()));
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_EMBARQUE_TARDIO")).count());
+        assertTrue(notificacoes.listar(uid,0,50).isEmpty());
+        service.decidirAlteracao(id,pedido.id(),dono,new AlteracaoViagemDTO.Decisao(false));
+        distribuir();
+        assertEquals(1,notificacoes.listar(uid,0,50).stream().filter(n->n.tipo().equals("ALTERACAO_RECUSADA")).count());
+    }
+    @Test void envioReservadoRevalidaVinculoAntesDeChamarFirebase(){
+        var c=cenario();Long id=iniciar(c,"IDA");
+        var d=dispositivos.registrar(c.aluno().getFirebaseUid(),new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),"token-local-"+UUID.randomUUID(),true));
+        distribuir();var pedido=pushes.reservar();assertNotNull(pedido);assertTrue(pushes.confirmarEnvio(pedido));
+        var v=vinculos.findByTurmaIdAndAlunoId(c.turma().getId(),c.aluno().getId()).orElseThrow();
+        v.setStatus("REJEITADO");vinculos.saveAndFlush(v);
+        assertFalse(pushes.confirmarEnvio(pedido));assertEquals("CANCELADA",entregaRepo.findById(pedido.entrega()).orElseThrow().estado);
+        dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());
+    }
+    @Test void lembreteDestinoSoAposQuinzeMinutosContinuosSemRepetir(){
+        var c=cenario();Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
+        for(int i=0;i<=181;i++){
+            if(i>0)((Relogio)clock).agora=clock.instant().plusSeconds(5);
+            gpsViagem.enviar(id,dono,new PosicaoRequest("destino-"+i,-8.3,-35.3,clock.instant(),5.0,0.0));
+            if(i==180)assertFalse(outbox.existsByChave("ENCERRAMENTO:"+id));
+        }
+        assertTrue(outbox.existsByChave("ENCERRAMENTO:"+id));
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("LEMBRETE_ENCERRAMENTO")).count());
+        assertFalse(notificacoes.listar(c.aluno().getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("LEMBRETE_ENCERRAMENTO")));
+        ((Relogio)clock).agora=clock.instant().plusSeconds(5);
+        gpsViagem.enviar(id,dono,new PosicaoRequest("destino-extra",-8.3,-35.3,clock.instant(),5.0,0.0));
+        distribuir();
+        assertEquals(1,notificacoes.listar(dono,0,50).stream().filter(n->n.tipo().equals("LEMBRETE_ENCERRAMENTO")).count());
+    }
 
     @Test void radarEtaIndividualIdaIsolaTitularesEExpiraSemMapbox() throws Exception {
         var c=cenario();var b=passageiroAdicional(c,-8.17);Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
@@ -1253,7 +1339,7 @@ class OperacaoIntegrationTest {
             Long id=iniciarPublica(c,"IDA",r.id());var painel=service.painel(TipoOperacao.VIAGEM,id,c.dono().getFirebaseUid());assertEquals(1,painel.contadores().esperados());assertEquals(p.id(),painel.registros().get(0).paradaId());
             assertThrows(AccessDeniedException.class,()->service.minha(id,pendente.getFirebaseUid()));
             gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("publica",-8.1,-35.1,clock.instant(),5.0,null));distribuir();
-            assertTrue(notificacoes.listar(c.aluno().getFirebaseUid(),0,20).stream().anyMatch(n->n.tipo().equals("VAN_CHEGOU")));
+            assertTrue(notificacoes.listar(c.aluno().getFirebaseUid(),0,20).stream().anyMatch(n->n.tipo().equals("VAN_APROXIMANDO")));
             assertTrue(notificacoes.listar(pendente.getFirebaseUid(),0,20).isEmpty());
             cancelamentoViagem.cancelar(id,c.dono().getFirebaseUid());cancelamentoViagem.cancelar(id,c.dono().getFirebaseUid());distribuir();
             assertEquals(1,notificacoes.listar(c.aluno().getFirebaseUid(),0,50).stream().filter(n->n.tipo().equals("VIAGEM_CANCELADA")).count());
@@ -1356,13 +1442,13 @@ class OperacaoIntegrationTest {
         gpsViagem.enviar(id,c.dono().getFirebaseUid(),amostra);long quantidade=outbox.count();gpsViagem.enviar(id,c.dono().getFirebaseUid(),amostra);assertEquals(quantidade,outbox.count());
         assertEquals(Map.of(proximo.id,"VAN_APROXIMANDO"),contextoProximidade.alertas(op.id));distribuir();
         assertTrue(notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VAN_APROXIMANDO")));
-        assertFalse(notificacoes.listar(seguinte.aluno.getFirebaseUid(),0,50).stream().anyMatch(n->ContextoProximidadeService.TIPOS.contains(n.tipo())));
+        assertEquals(1,notificacoes.listar(seguinte.aluno.getFirebaseUid(),0,50).stream().filter(n->n.tipo().equals("VAN_APROXIMANDO")).count());
         ((Relogio)clock).agora=clock.instant().plusSeconds(5);gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("perto",proximo.latitude+0.001,proximo.longitude,clock.instant(),5.0,null));distribuir();
-        assertTrue(notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VOCE_E_PROXIMO")));
+        assertEquals(1,notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().filter(n->ContextoProximidadeService.TIPOS.contains(n.tipo())).count());
         ((Relogio)clock).agora=clock.instant().plusSeconds(5);gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("chegou",proximo.latitude,proximo.longitude,clock.instant(),5.0,null));
         assertEquals(EstadoOperacional.AGUARDANDO,registros.findById(proximo.id).orElseThrow().estado);
         ((Relogio)clock).agora=clock.instant().plusSeconds(31);assertTrue(contextoProximidade.alertas(op.id).isEmpty());distribuir();
-        assertFalse(notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().anyMatch(n->n.tipo().equals("VAN_CHEGOU")));
+        assertEquals(1,notificacoes.listar(proximo.aluno.getFirebaseUid(),0,50).stream().filter(n->ContextoProximidadeService.TIPOS.contains(n.tipo())).count());
         assertNull(pushes.reservar());assertTrue(entregaRepo.findAll().stream().filter(x->x.dispositivo.id.equals(dispositivo.id())).anyMatch(x->x.estado.equals("CANCELADA")));
         assertEquals(422,assertThrows(ResponseStatusException.class,()->gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("imprecisa",proximo.latitude,proximo.longitude,clock.instant(),100.0,null))).getStatusCode().value());
         assertTrue(contextoProximidade.alertas(op.id).isEmpty());
@@ -1384,7 +1470,7 @@ class OperacaoIntegrationTest {
         coletas.escolher(c.turma().getId(),"IDA",c.aluno().getFirebaseUid(),null,cfg.paradas().get(0).id(),cfg.versao());p.setStatus("IDA");presencas.save(p);
         Long id=iniciar(c,"IDA");var r=service.minha(id,c.aluno().getFirebaseUid());assertEquals(cfg.paradas().get(0).id(),r.paradaId());assertEquals(-8.15,registros.findById(r.id()).orElseThrow().latitude);
         gpsViagem.enviar(id,c.dono().getFirebaseUid(),new PosicaoRequest("escolhida",-8.15,-35.15,clock.instant(),5.0,null));distribuir();
-        assertTrue(notificacoes.listar(c.aluno().getFirebaseUid(),0,20).stream().anyMatch(n->n.tipo().equals("VAN_CHEGOU")));
+        assertTrue(notificacoes.listar(c.aluno().getFirebaseUid(),0,20).stream().anyMatch(n->n.tipo().equals("VAN_APROXIMANDO")));
     }
     @Test void falhaDeSnapshotDesfazInicioInteiroSemOperacaoParcial(){
         var c=cenario();var t=c.turma();t.setOrigemLatitude(null);t.setOrigemLongitude(null);turmas.save(t);long antes=operacoes.count();

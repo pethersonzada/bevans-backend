@@ -55,6 +55,8 @@ public class RotaController {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.bevans.service.ColetaPrivadaService coletaPrivada;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.bevans.service.PresencaNotificacaoService avisosPresenca;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
     private java.time.Clock clock=java.time.Clock.system(ZoneId.of("America/Recife"));
 
     public RotaController(
@@ -184,9 +186,11 @@ public class RotaController {
                 )
                 .orElse(null);
 
+        String statusAnterior=presenca==null?null:presenca.getStatus();
         if ("LIMPAR".equals(novoStatus)) {
             if (presenca != null) {
                 presencaRepository.delete(presenca);
+                if(avisosPresenca!=null)avisosPresenca.alterada(turmaId,usuarioId,hoje(),statusAnterior,novoStatus);
             }
 
             return ResponseEntity.ok("SUCESSO");
@@ -258,6 +262,7 @@ public class RotaController {
         if(ida!=null||volta!=null)presenca.setEndereco(ida!=null?ida:volta);
 
         presencaRepository.save(presenca);
+        if(avisosPresenca!=null)avisosPresenca.alterada(turmaId,usuarioId,hoje(),statusAnterior,novoStatus);
 
         return ResponseEntity.ok("SUCESSO");
     }

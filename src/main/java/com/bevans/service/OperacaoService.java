@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class OperacaoService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private PresencaNotificacaoService avisosPresenca;
     private final OperacaoViagemRepository operacoes;private final RegistroOperacionalRepository registros;private final EventoOperacionalRepository eventos;
     private final ViagemRepository viagens;private final ExecucaoExcursaoRepository execucoes;private final TurmaRepository turmas;
     private final ExcursaoRepository excursoes;private final UsuarioRepository usuarios;private final AlunoTurmaRepository vinculos;
@@ -603,12 +604,14 @@ public class OperacaoService {
         var p=presencas.findByUsuarioIdAndTurmaIdAndData(u.getId(),turma.getId(),LocalDate.now(clock)).orElseGet(()->{
             var nova=new Presenca();nova.setTurma(turma);nova.setUsuario(u);nova.setData(LocalDate.now(clock));return nova;
         });
+        String statusAnterior=p.getStatus();
         boolean ida=PresencasEsperadas.inclui(p.getStatus(),"IDA");
         if(ida&&p.getEnderecoIda()==null&&!coletas.usaParadas(turma.getId(),"IDA"))p.setEnderecoIda(p.getEndereco());
         p.setStatus(ida?"AMBOS":"VOLTA");
         p.setEnderecoVolta(endereco);
         p.setEndereco(ida&&p.getEnderecoIda()!=null?p.getEnderecoIda():endereco);
         presencas.saveAndFlush(p);
+        if(avisosPresenca!=null)avisosPresenca.alterada(turma.getId(),u.getId(),LocalDate.now(clock),statusAnterior,p.getStatus());
     }
     @Transactional
     public AlteracaoViagemDTO.Item solicitarAlteracao(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
@@ -628,7 +631,9 @@ public class OperacaoService {
         if(r!=null&&r.latitude==a.getLatitude()&&r.longitude==a.getLongitude())throw conflito("Este ponto já consta no roteiro.");
         var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.enderecoId=a.getId();
         nova.enderecoNome=nomeEndereco(a);nova.latitude=a.getLatitude();nova.longitude=a.getLongitude();nova.criadaEm=clock.instant();
-        return itemAlteracao(alteracoes.saveAndFlush(nova),r==null);
+        alteracoes.saveAndFlush(nova);
+        avisoAlteracao(nova,r==null?"ALTERACAO_EMBARQUE_TARDIO":"ALTERACAO_ENDERECO",o.motorista.getId());
+        return itemAlteracao(nova,r==null);
     }
     @Transactional
     public AlteracaoViagemDTO.Item solicitarCancelamentoPresenca(Long ref,String uid){
@@ -651,7 +656,9 @@ public class OperacaoService {
         var nova=new AlteracaoViagem();nova.operacao=o;nova.aluno=u;nova.cancelamento=true;
         nova.enderecoId=endereco.getId();nova.enderecoNome=nomeEndereco(endereco);
         nova.latitude=r.latitude;nova.longitude=r.longitude;nova.criadaEm=clock.instant();
-        return itemAlteracao(alteracoes.saveAndFlush(nova),false);
+        alteracoes.saveAndFlush(nova);
+        avisoAlteracao(nova,"ALTERACAO_CANCELAMENTO",o.motorista.getId());
+        return itemAlteracao(nova,false);
     }
     private void exigirCancelavel(OperacaoViagem o,RegistroOperacional r,List<RegistroOperacional> rs){
         if(r==null||r.estado!=EstadoOperacional.AGUARDANDO)throw conflito("Cancelamento disponível apenas antes do embarque.");
@@ -725,6 +732,7 @@ public class OperacaoService {
             if(a.cancelamento){
                 revogarPresenca(o,a,r,rs,uid);
                 a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+                avisoAlteracao(a,"ALTERACAO_APROVADA",a.aluno.getId());
                 return;
             }
             var endereco=enderecoAlteracao(a.enderecoId,a.aluno.getId(),true);
@@ -784,6 +792,10 @@ public class OperacaoService {
             registros.flush();operacoes.flush();
         }
         a.estado=estado;a.decididaEm=clock.instant();a.decisor="USUARIO:"+usuario(uid).getId();
+        avisoAlteracao(a,decisao.aprovar()?"ALTERACAO_APROVADA":"ALTERACAO_RECUSADA",a.aluno.getId());
+    }
+    private void avisoAlteracao(AlteracaoViagem a,String tipo,Long destinatario){
+        publisher.publishEvent(new EventosDeViagem.Direto(tipo,"ALTERACAO_VIAGEM",a.id,destinatario,null,"ALTERACAO:"+a.id+":"+tipo));
     }
 
     private RegistroOperacional proprio(OperacaoViagem o,String uid){

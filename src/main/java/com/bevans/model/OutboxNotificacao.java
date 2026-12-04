@@ -10,6 +10,7 @@ public class OutboxNotificacao {
     @Column(length=20) public String origem;
     @Column(length=40) public String contextoTipo;
     public Long contextoId;
+    @Column(length=255) public String mensagem;
     @Column(nullable=false,length=20) public String estado="PENDENTE";
     @Column(nullable=false) public int tentativas;
     @Column(nullable=false) public Instant criadaEm;

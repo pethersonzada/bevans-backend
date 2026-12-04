@@ -150,4 +150,43 @@ class MatrizViariaMapboxTest {
         verify(orcamento).reservar(modalidade, 4);
         verify(cliente).sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
     }
+
+    @Test void duracaoEDistanciaNaMesmaChamadaPreservamAssimetriaEDeduplicacao() {
+        var cliente = mock(HttpClient.class);
+        var contador = mock(OrcamentoMatrizViaria.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> resposta = mock(HttpResponse.class);
+        when(resposta.statusCode()).thenReturn(200);
+        when(resposta.body()).thenReturn("""
+                {"code":"Ok","durations":[[0,12],[40,0]],"distances":[[0,123.4],[432.1,0]]}
+                """);
+        when(cliente.sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(resposta));
+        var matriz = new MatrizViariaMapbox(true, "token-sintetico", cliente, contador, 0);
+        var modalidade = OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA;
+        var custo=matriz.calcularComDistancias(new double[]{2,1,2},new double[]{0,0,0},modalidade);
+        assertArrayEquals(new long[]{0,40_000,0},custo.tempos()[0]);
+        assertArrayEquals(new long[]{0,432_100,0},custo.distancias()[0]);
+        verify(cliente).sendAsync(argThat(req -> req.uri().getQuery().contains("annotations=duration,distance")),
+                ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+        verify(contador).reservar(modalidade,4);
+    }
+
+    @Test void distanciaAusenteMantemTemposValidosSemNovaConsulta() {
+        var cliente = mock(HttpClient.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> resposta = mock(HttpResponse.class);
+        when(resposta.statusCode()).thenReturn(200);
+        when(resposta.body()).thenReturn("""
+                {"code":"Ok","durations":[[0,12],[40,0]]}
+                """);
+        when(cliente.sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(resposta));
+        var matriz=new MatrizViariaMapbox(true,"token-sintetico",cliente);
+        var custo=matriz.calcularComDistancias(new double[]{1,2},new double[]{0,0},
+                OrcamentoMatrizViaria.Modalidade.PRIVADA_PORTA_A_PORTA);
+        assertArrayEquals(new long[]{0,12_000},custo.tempos()[0]);
+        assertNull(custo.distancias());
+        verify(cliente,times(1)).sendAsync(any(HttpRequest.class),ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
 }

@@ -73,6 +73,22 @@ class OperacaoIntegrationTest {
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
 
+    @Test void snapshotOperacionalIncluiRevisaoEProtegeTitular() throws Exception{
+        var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
+        var antes=service.snapshotViagem(id,uid);
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(json.valueToTree(service.roteiroViagem(id,uid)),json.valueToTree(antes.roteiro()));
+        assertEquals(service.painel(TipoOperacao.VIAGEM,id,uid),antes.painel());
+        assertThrows(AccessDeniedException.class,()->service.snapshotViagem(id,c.aluno().getFirebaseUid()));
+        assertThrows(AccessDeniedException.class,()->service.snapshotViagem(id,usuario("MOTORISTA").getFirebaseUid()));
+        var ordem=service.ordemAtiva(id,uid);
+        var chaves=new ArrayList<>(SequenciaOperacional.chaves(antes.roteiro()));
+        java.util.Collections.swap(chaves,1,2);
+        service.salvarOrdemAtiva(id,uid,new OrdemRoteiroDTO.Pedido(ordem.versao(),chaves,"SALVAR"));
+        var depois=service.snapshotViagem(id,uid);
+        assertTrue(depois.painel().ordemRevisao()>antes.painel().ordemRevisao());
+        assertEquals(chaves,SequenciaOperacional.chaves(depois.roteiro()));
+    }
     @Test void presencaNotificaTitularComTotaisENaoRepeteSemMudanca(){
         var c=cenario();var b=passageiroAdicional(c,-8.15);var outra=cenario();
         var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();

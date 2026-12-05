@@ -252,7 +252,7 @@ class PrivacidadePublicaFluxoHttpTest {
         when(decoded.getUid()).thenReturn(aluno.getFirebaseUid());when(auth.verifyIdToken("fixture-cursor",true)).thenReturn(decoded);
         try(var scope=mockStatic(FirebaseAuth.class)){
             scope.when(FirebaseAuth::getInstance).thenReturn(auth);
-            var primeira=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
+            var primeira=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("cidade","Caruaru").param("destino","Campus").param("turno","NOITE").param("categoria","UNIVERSITARIA").param("data","2026-12-07").param("somenteComVagas","true").param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
                 .header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
             assertEquals(2,primeira.path("itens").size());
             assertEquals(ids.get(0).longValue(),primeira.path("itens").get(0).path("id").asLong());
@@ -260,15 +260,29 @@ class PrivacidadePublicaFluxoHttpTest {
             assertEquals("Terminal",primeira.path("itens").get(0).path("origem").asText());
             assertEquals(ids.get(1).longValue(),primeira.path("proximoCursor").asLong());
             rotas.publicar(ids.get(0),dono.getId(),false);
-            var segunda=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
+            var segunda=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("cidade","Caruaru").param("destino","Campus").param("turno","NOITE").param("categoria","UNIVERSITARIA").param("data","2026-12-07").param("somenteComVagas","true").param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
                 .param("cursor",primeira.path("proximoCursor").asText()).header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
             assertEquals(1,segunda.path("itens").size());
             assertEquals(ids.get(2).longValue(),segunda.path("itens").get(0).path("id").asLong());
             assertTrue(segunda.path("proximoCursor").isNull());
             mvc.perform(get(endpoint).param("cursor","-1").header("Authorization","Bearer fixture-cursor")).andExpect(status().isBadRequest());
             mvc.perform(get(endpoint).param("tamanho","51").header("Authorization","Bearer fixture-cursor")).andExpect(status().isBadRequest());
-            var legado=semTerceiros(mvc.perform(get("/rotas-publicas/catalogo").param("q",busca).header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
+            var legado=semTerceiros(mvc.perform(get("/rotas-publicas/catalogo").param("q",busca).param("cidade","Caruaru")
+                .param("destino","Campus").param("turno","NOITE").param("categoria","UNIVERSITARIA").param("dia","MONDAY")
+                .param("somenteComVagas","true").param("pagina","0").param("tamanho","2")
+                .header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
             assertEquals(3,legado.path("total").asInt());
+            assertEquals(0,legado.path("pagina").asInt(-1));
+            assertEquals(2,legado.path("tamanho").asInt());
+            assertEquals(2,legado.path("totalPaginas").asInt());
+            assertFalse(legado.has("proximoCursor"));
+            assertEquals(2,legado.path("itens").size());
+            assertEquals(ids.get(1).longValue(),legado.path("itens").get(0).path("id").asLong());
+            assertEquals(ids.get(2).longValue(),legado.path("itens").get(1).path("id").asLong());
+            var ultima=semTerceiros(mvc.perform(get("/rotas-publicas/catalogo").param("q",busca).param("pagina","1").param("tamanho","2")
+                .header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
+            assertEquals(1,ultima.path("itens").size());
+            assertEquals(ids.get(3).longValue(),ultima.path("itens").get(0).path("id").asLong());
         }
     }
 }

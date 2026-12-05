@@ -74,8 +74,13 @@ public class ColetaPrivadaService {
         var e=escolhas.findByColetaIdAndAlunoId(c.getId(),aluno).orElseGet(EscolhaParadaPrivada::new);e.escolher(c,usuarios.findById(aluno).orElseThrow(this::ausente),p);escolhas.saveAndFlush(e);
     }
     @Transactional public void removerEscolha(Long id,String s,String uid,Long alunoId){
+        removerEscolha(id,s,uid,alunoId,null);
+    }
+    @Transactional public void removerEscolha(Long id,String s,String uid,Long alunoId,Long versao){
         Turma t=turma(id,uid,false,true);Usuario u=usuario(uid);Long aluno=alunoId==null?u.getId():alunoId;
         if(!dono(t,u)&&!Objects.equals(aluno,u.getId()))throw new AccessDeniedException("Escolha de outro passageiro.");inativa(id);semPlanos(id);var c=coleta(id,s);
+        // Compatibilidade temporária com DELETE legado sem revisão.
+        if(versao!=null&&versao!=(c==null?0L:c.getRevisao()))throw conflito("Paradas mudaram; atualize a versão.");
         if(c!=null)escolhas.findByColetaIdAndAlunoId(c.getId(),aluno).ifPresent(e->{e.remover();escolhas.save(e);});
     }
     private ColetaPrivadaDTO.Parada dto(ParadaPrivada p){return new ColetaPrivadaDTO.Parada(p.getId(),p.getNome(),p.getLatitude(),p.getLongitude(),p.getOrdem(),p.getHorario());}

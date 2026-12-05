@@ -30,8 +30,13 @@ afirmar distância/tempo caminhável. Calculada a cada consulta: mudanças no en
 ou paradas não substituem a escolha. Sem pontos/endereço, sugestão é nula.
 
 Escolha própria: `PUT /minha-parada`, body `{"paradaId":1,"versao":1}`;
-`DELETE /minha-parada` remove logicamente. Dono pode atribuir/remover explicitamente
-em `/passageiros/{alunoId}/parada`. Passageiro não altera outro aluno; só aprovados
+`DELETE /minha-parada?versao=1` remove logicamente. Dono pode atribuir/remover explicitamente
+em `/passageiros/{alunoId}/parada`; DELETE aceita o mesmo parâmetro `versao`.
+Revisão informada e obsoleta retorna 409 sem alterar a escolha. Temporariamente,
+DELETE sem versão conserva o comportamento legado para não quebrar clientes
+anteriores. O código mobile da base 99479da não implementa esses DELETEs; a
+versão do APK distribuído ainda precisa ser verificada antes de exigir a revisão
+sem exceções. Clientes novos devem enviar a revisão obtida no GET. Passageiro não altera outro aluno; só aprovados
 recebem atribuição. Uma escolha por turma/sentido/aluno, preservada no banco.
 Troca de modo com escolhas ativas ou remoção/mudança de coordenadas/horário de
 parada usada retorna 409; remover/reconciliar escolhas primeiro. Mudanças de

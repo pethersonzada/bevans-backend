@@ -73,6 +73,26 @@ class OperacaoIntegrationTest {
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
 
+    @Test void conclusoesParadasPersistemEReversaoEhIdempotente(){
+        var c=cenario();var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
+        var snap=service.snapshotViagem(id,uid);String chave=SequenciaOperacional.chave(snap.roteiro().get(1));
+        var concluir=new OperacaoDTO.ConclusaoParada(0L,chave,true);
+        assertThrows(AccessDeniedException.class,()->service.concluirParada(id,c.aluno().getFirebaseUid(),concluir));
+        assertThrows(AccessDeniedException.class,()->service.concluirParada(id,usuario("MOTORISTA").getFirebaseUid(),concluir));
+        assertThrows(ResponseStatusException.class,()->service.concluirParada(id,uid,concluir));
+        assertThrows(ResponseStatusException.class,()->service.concluirParada(id,uid,new OperacaoDTO.ConclusaoParada(99L,chave,true)));
+        assertThrows(ResponseStatusException.class,()->service.concluirParada(id,uid,new OperacaoDTO.ConclusaoParada(0L,"ORIGEM",true)));
+        var r=snap.painel().registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,estado(EstadoOperacional.NAO_EMBARCOU,r.versao()));
+        assertEquals(List.of(chave),service.concluirParada(id,uid,concluir).paradasConcluidas());
+        assertEquals(List.of(chave),service.snapshotViagem(id,uid).paradasConcluidas());
+        var reverter=new OperacaoDTO.ConclusaoParada(0L,chave,false);
+        assertEquals(List.of(),service.concluirParada(id,uid,reverter).paradasConcluidas());
+        assertEquals(List.of(),service.concluirParada(id,uid,reverter).paradasConcluidas());
+        assertEquals(List.of(),service.snapshotViagem(id,uid).paradasConcluidas());
+        assertEquals(List.of(chave),service.concluirParada(id,uid,concluir).paradasConcluidas());
+        assertEquals(List.of(chave),service.concluirParada(id,uid,concluir).paradasConcluidas());
+    }
     @Test void snapshotOperacionalIncluiRevisaoEProtegeTitular() throws Exception{
         var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
         var antes=service.snapshotViagem(id,uid);

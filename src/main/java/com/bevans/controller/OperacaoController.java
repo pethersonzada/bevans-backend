@@ -56,6 +56,10 @@ public class OperacaoController {
             @RequestBody OrdemRoteiroDTO.Pedido pedido) {
         service.salvarPreviaOrdem(turma,sentido,rotaPublicaId,access.uid(),pedido); return ResponseEntity.noContent().build();
     }
+    @PutMapping("/VIAGEM/{ref}/paradas/conclusao")
+    public ResponseEntity<OperacaoDTO.Snapshot> concluirParada(@PathVariable Long ref,@RequestBody OperacaoDTO.ConclusaoParada pedido){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.concluirParada(ref,access.uid(),pedido));
+    }
     @GetMapping("/VIAGEM/{ref}/snapshot") public ResponseEntity<OperacaoDTO.Snapshot> snapshot(@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.snapshotViagem(ref,access.uid()));}
     @GetMapping("/VIAGEM/{ref}/roteiro") public ResponseEntity<List<com.bevans.dto.PontoColetaPrivadaDTO>> roteiro(@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.roteiroViagem(ref,access.uid()));}
     @GetMapping("/{tipo}/{ref}") public ResponseEntity<OperacaoDTO> painel(@PathVariable TipoOperacao tipo,@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.painel(tipo,ref,access.uid()));}

@@ -56,7 +56,7 @@ class ColetaPrivadaIntegrationTest {
     @Test void paradaUsadaNaoPodeSerMovidaRemovidaOuTerModoTrocado(){
         var c=cenario();var cfg=configurar(c,"IDA");service.escolher(c.id(),"IDA",c.aluno(),null,cfg.paradas().get(0).id(),cfg.versao());
         assertThrows(ResponseStatusException.class,()->service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PORTA_A_PORTA,cfg.versao(),List.of())));
-        service.removerEscolha(c.id(),"IDA",c.aluno(),null);var a=endereco(c,-8.0);
+        service.removerEscolha(c.id(),"IDA",c.aluno(),null,cfg.versao());var a=endereco(c,-8.0);
         var porta=service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PORTA_A_PORTA,cfg.versao(),List.of()));
         assertEquals(ModoColetaPrivada.PORTA_A_PORTA,porta.modo());assertNotNull(enderecos.findById(a.getId()).orElseThrow());assertNull(porta.escolhidaId());
     }
@@ -68,7 +68,7 @@ class ColetaPrivadaIntegrationTest {
         assertEquals(-8.1,rotas.otimizarRota("IDA",c.id()).get(10,TimeUnit.SECONDS).get(0).getLatitude());
         assertEquals(List.of("Campus","B","A","Garagem"),service.planejar(c.id(),"VOLTA",c.dono(),false).stream().map(PontoColetaPrivadaDTO::nome).toList());
         assertEquals("Campus",service.planejar(c.id(),"IDA",c.dono(),true).get(3).nome());
-        assertThrows(ResponseStatusException.class,()->service.removerEscolha(c.id(),"IDA",c.aluno(),null));
+        assertThrows(ResponseStatusException.class,()->service.removerEscolha(c.id(),"IDA",c.aluno(),null,ida.versao()));
     }
     @Test void mapaMantemParadasDuranteViagemComGpsIndisponivelEExpirado(){
         var c=cenario();var cfg=configurar(c,"IDA");service.escolher(c.id(),"IDA",c.aluno(),null,cfg.paradas().get(0).id(),cfg.versao());presenca(c,"IDA");viagens.iniciarRota(c.id(),"IDA");
@@ -76,7 +76,7 @@ class ColetaPrivadaIntegrationTest {
         ((Relogio)clock).agora=Instant.now().plusSeconds(1);gps.enviar(mapa.viagemId(),c.dono(),new PosicaoRequest("amostra",-8.2,-35.2,clock.instant(),5.0,null));
         assertEquals("ATUALIZADA",service.consultar(c.id(),"IDA",c.aluno(),null).gps().estado());((Relogio)clock).agora=clock.instant().plusSeconds(31);
         mapa=service.consultar(c.id(),"IDA",c.aluno(),null);assertEquals("DESATUALIZADA",mapa.gps().estado());assertNull(mapa.gps().latitude());assertEquals(cfg.paradas().get(0).id(),mapa.escolhidaId());
-        assertThrows(ResponseStatusException.class,()->service.removerEscolha(c.id(),"IDA",c.aluno(),null));viagens.encerrarRota(c.id());assertNull(service.consultar(c.id(),"IDA",c.aluno(),null).viagemId());
+        assertThrows(ResponseStatusException.class,()->service.removerEscolha(c.id(),"IDA",c.aluno(),null,cfg.versao()));viagens.encerrarRota(c.id());assertNull(service.consultar(c.id(),"IDA",c.aluno(),null).viagemId());
     }
     @Test void validacaoDePinsVersaoEPlanosImpedeAlteracaoSilenciosa(){
         var c=cenario();assertThrows(IllegalArgumentException.class,()->service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of())));

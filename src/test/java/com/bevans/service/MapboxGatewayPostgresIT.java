@@ -46,17 +46,34 @@ class MapboxGatewayPostgresIT {
             Callable<Boolean> pedido=()->{
                 assertTrue(largada.await(5,TimeUnit.SECONDS));
                 try{tx.execute(s->orcamento.reservarNavegacao(1L));return true;}
-                catch(OrcamentoMatrizViaria.Indisponivel e){assertEquals("EmCurso",e.codigo());return false;}
+                catch(OrcamentoMatrizViaria.Indisponivel e){
+                    assertEquals("EmCurso",e.codigo());
+                    return false;
+                }
             };
-            try(var pool=Executors.newFixedThreadPool(2)){
-                var a=pool.submit(pedido);var b=pool.submit(pedido);largada.countDown();
-                assertTrue(a.get(10,TimeUnit.SECONDS)&&b.get(10,TimeUnit.SECONDS),"Dois pedidos simultâneos cabem nos três tokens");
+            try(var pool=Executors.newFixedThreadPool(4)){
+                var pedidos=new ArrayList<Future<Boolean>>();
+                for(int i=0;i<4;i++)pedidos.add(pool.submit(pedido));
+                largada.countDown();
+                int aceitos=0;
+                for(var f:pedidos)if(f.get(10,TimeUnit.SECONDS))aceitos++;
+                assertEquals(3,aceitos,"Três pedidos simultâneos cabem nos três tokens");
+                assertEquals(1,pedidos.size()-aceitos,"O quarto pedido simultâneo deve ser bloqueado");
+                var espera=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,
+                    ()->tx.execute(s->orcamento.reservarNavegacao(1L)));
+                assertEquals("EmCurso",espera.codigo());assertEquals(12L,espera.espera());
             }
             var reiniciado=new OrcamentoMatrizViaria(jdbc,clock,20,80);
-            // Uma viagem pode ultrapassar 300 sem perder o intervalo ou a cota global.
-            for(long n=3;n<=301;n++){
-                clock.avancar(15);
+            // O bucket começa esgotado; cada avanço de 12s repõe exatamente um token.
+            // Preserva as verificações de bloqueio persistido nos marcos 100 e 300.
+            for(long n=4;n<=301;n++){
+                clock.avancar(12);
                 assertEquals(n,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
+                if(n==100||n==300){
+                    var espera=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,
+                        ()->tx.execute(s->reiniciado.reservarNavegacao(1L)));
+                    assertEquals("EmCurso",espera.codigo());assertEquals(12L,espera.espera());
+                }
             }
             assertEquals(301L,jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=1",Long.class));
             for(long n=1;n<=299;n++){

@@ -52,7 +52,7 @@ final class NavigationRouteCache {
             limpar();
             var e=respostas.get(chave);
             if(e!=null&&e.resultado().revisao()==revisao)return e.resultado();
-            var existente=emCurso.get(chave);
+            CompletableFuture<MapboxGateway.Resultado> existente=null;
             lider=existente==null;
             futuro=lider?new CompletableFuture<>():existente;
             if(lider){

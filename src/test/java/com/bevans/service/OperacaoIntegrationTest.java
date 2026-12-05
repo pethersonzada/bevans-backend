@@ -632,17 +632,16 @@ class OperacaoIntegrationTest {
         }
     }
 
-    @Test void movimentoConfiavelBloqueiaEdicaoNoServidor() {
+    @Test void movimentoNaoBloqueiaRestauracaoDaOrdem() {
         var c = cenario();
         passageiroAdicional(c, -8.16);
         String uid = c.dono().getFirebaseUid();
         Long viagem = iniciar(c, "VOLTA");
         var antes = service.ordemAtiva(viagem, uid);
         gpsViagem.enviar(viagem,uid,new PosicaoRequest("movimento", -8.2, -35.2, clock.instant(), 5.0, 6.0));
-        assertTrue(service.ordemAtiva(viagem,uid).emMovimento());
-        var erro = assertThrows(ResponseStatusException.class, () -> service.salvarOrdemAtiva(viagem, uid,
-                new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR")));
-        assertTrue(erro.getReason().contains("Pare"));
+        assertFalse(service.ordemAtiva(viagem,uid).emMovimento());
+        service.salvarOrdemAtiva(viagem, uid,new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR"));
+        assertEquals(antes.sugerida(),SequenciaOperacional.chaves(service.roteiroViagem(viagem,uid)));
     }
 
     @Test void preferidaMantemAOrdemRelativaDosPresentesEIncluiNovos() {

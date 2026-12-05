@@ -94,4 +94,16 @@ class ColetaPrivadaIntegrationTest {
             assertEquals(1,escolhas.findByColetaIdAndAtivaTrue(coletas.findByTurmaIdAndSentido(c.id(),"IDA").orElseThrow().getId()).size());
         }finally{inicio.countDown();pool.shutdownNow();}
     }
+    @Test void rejeitaParadaForaDoBrasilMesmoDentroDoRetanguloContinental(){
+        var c=cenario();
+        var pontos=List.of(new ColetaPrivadaRequest.Parada(null,"Ponto teste",-16.5,-68.15,null,true));
+        assertThrows(IllegalArgumentException.class,()->service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,pontos)));
+        assertTrue(service.consultar(c.id(),"IDA",c.aluno(),null).paradas().isEmpty());
+    }
+    @Test void rejeitaParadaComLatitudeELongitudeInvertidas(){
+        var c=cenario();
+        var pontos=List.of(new ColetaPrivadaRequest.Parada(null,"Ponto teste",-35.2,-8.2,null,true));
+        assertThrows(IllegalArgumentException.class,()->service.configurar(c.id(),"VOLTA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,pontos)));
+        assertTrue(service.consultar(c.id(),"VOLTA",c.aluno(),null).paradas().isEmpty());
+    }
 }

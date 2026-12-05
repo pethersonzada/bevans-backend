@@ -68,6 +68,8 @@ class UpgradeMainSchemaPostgresIT {
                 s.executeUpdate("update execucoes_excursao set estado='FINALIZADA' where excursao_id=99");assertEquals(1,s.executeUpdate(execucao.formatted("VOLTA")));
                 assertEquals("23505",assertThrows(SQLException.class,()->s.executeUpdate(execucao.formatted("IDA"))).getSQLState());
             }
+            // A reaplicação da migração de índices não altera os dados nem duplica índices.
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/036-catalogo-cursor-indices.sql"));
             validarPlanosCatalogo(c);
         }
         var factory=new LocalContainerEntityManagerFactoryBean();

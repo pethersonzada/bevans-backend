@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
@@ -44,7 +45,7 @@ public class GlobalExceptionHandler {
                 request.getDescription(false).replace("uri=", "")
         );
 
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -158,7 +159,7 @@ public class GlobalExceptionHandler {
         var erros = new LinkedHashMap<String, String>();
         ex.getBindingResult().getFieldErrors().forEach(erro -> erros.putIfAbsent(erro.getField(), "Valor inválido."));
         body.put("campos", erros);
-        return ResponseEntity.badRequest().body(body);
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
@@ -176,7 +177,7 @@ public class GlobalExceptionHandler {
         var resultado=resposta(HttpStatus.CONFLICT,"Os dados foram alterados por outra operação. Atualize antes de tentar novamente.",request);
         var campos=new LinkedHashMap<Object,Object>((Map<?,?>)resultado.getBody());
         campos.put("codigo","VERSAO_CONCORRENTE");
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(campos);
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON).body(campos);
     }
 
     @ExceptionHandler(Exception.class)
@@ -200,7 +201,7 @@ public class GlobalExceptionHandler {
                 request
         );
         return ResponseEntity.status(resposta.getStatusCode())
-                .header("X-Correlation-Id", correlacao).body(resposta.getBody());
+                .contentType(MediaType.APPLICATION_JSON).header("X-Correlation-Id", correlacao).body(resposta.getBody());
     }
 
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
@@ -208,9 +209,9 @@ public class GlobalExceptionHandler {
         var resultado=resposta(HttpStatus.valueOf(ex.getStatusCode().value()), ex.getReason()==null?"Recurso indisponível.":ex.getReason(), request);
         if(ex instanceof ConflitoOperacionalException conflito && resultado.getBody() instanceof Map<?,?> body){
             var campos=new LinkedHashMap<Object,Object>(body);campos.put("codigo",conflito.getCodigo());
-            return ResponseEntity.status(resultado.getStatusCode()).body(campos);
+            return ResponseEntity.status(resultado.getStatusCode()).contentType(MediaType.APPLICATION_JSON).body(campos);
         }
         return ResponseEntity.status(resultado.getStatusCode()).headers(resultado.getHeaders())
-                .headers(ex.getHeaders()).body(resultado.getBody());
+                .headers(ex.getHeaders()).contentType(MediaType.APPLICATION_JSON).body(resultado.getBody());
     }
 }

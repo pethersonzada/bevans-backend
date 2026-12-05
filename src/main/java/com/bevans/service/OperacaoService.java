@@ -258,7 +258,6 @@ public class OperacaoService {
     public void salvarOrdemAtiva(Long ref, String uid, OrdemRoteiroDTO.Pedido pedido) {
         var o = buscar(TipoOperacao.VIAGEM, ref); dono(o, uid);
         lock(o); em.refresh(o); validarAtivaEditavel(o);
-        if (emMovimento(o, uid)) throw conflito("Pare o veículo antes de editar a ordem.");
         var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         exigirVersao(pedido, tokenAtiva(o, rs)); exigirAcaoSalvar(pedido);
         var pontos = lerRoteiro(o.getRoteiroEfetivo());
@@ -461,13 +460,20 @@ public class OperacaoService {
         if(!habilitado)throw new OrcamentoMatrizViaria.Indisponivel("Desativado",0);
         var pontos=lerRoteiro(o.getRoteiroEfetivo());
         var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
-        // Não permite solicitar um trecho já resolvido. Para rota fixa,
-        // pontos sem passageiros continuam disponíveis no sufixo oficial.
-        int ultimaResolvida=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU||
-            r.estado==EstadoOperacional.DESEMBARCADO||
-            ("IDA".equals(o.sentido)&&r.estado==EstadoOperacional.EMBARCADO))
-            .mapToInt(r->r.ordem).max().orElse(0);
-        int primeiro=Math.min(ultimaResolvida+1,pontos.size()-1);
+        // Apenas o prefixo contíguo de paradas inteiramente resolvidas pode
+        // ser ignorado. Ausências/desembarques posteriores não pulam a fila.
+        var estados=new HashMap<Long,EstadoOperacional>();
+        for(var registro:rs)estados.put(registro.aluno.getId(),registro.estado);
+        int primeiro=1;
+        while(primeiro<pontos.size()-1){
+            var passageiros=pontos.get(primeiro).passageiros();
+            if(passageiros.isEmpty()||!passageiros.stream().allMatch(a->{
+                var estado=estados.get(a.getId());
+                return estado==EstadoOperacional.NAO_EMBARCOU||estado==EstadoOperacional.DESEMBARCADO||
+                    ("IDA".equals(o.sentido)&&estado==EstadoOperacional.EMBARCADO);
+            }))break;
+            primeiro++;
+        }
         if(inicio<primeiro||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
             throw conflito("Selecione um trecho válido do roteiro restante.");
         var fix=gpsViagem.consultar(ref,uid);

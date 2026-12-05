@@ -1479,6 +1479,32 @@ class OperacaoIntegrationTest {
         excursoes.cancelar(e.id(),dono.getFirebaseUid());excursoes.cancelar(e.id(),dono.getFirebaseUid());distribuir();
         var aviso=avisosWeb.listar(token,0,20);assertEquals(1,aviso.getTotalElements());assertEquals("VIAGEM_CANCELADA",aviso.getContent().getFirst().tipo());assertEquals("EXCURSAO",aviso.getContent().getFirst().contextoTipo());assertEquals(e.id(),aviso.getContent().getFirst().contextoId());
     }
+    @Test void pushDeInicioReservadoAntesDoCancelamentoNaoPodeMaisSerEnviado(){
+        distribuir();var c=cenario();
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(c.turma().getId(),"Rota pública","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),null));
+        publicas.publicar(rota.id(),c.dono().getId(),true);
+        var embarque=embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(LocalDate.now(clock),"IDA",null,"Ponto aprovado",-8.12,-35.12,true,null));
+        embarques.analisar(embarque.id(),c.dono().getId(),StatusEmbarque.APROVADO);
+        var d=dispositivos.registrar(c.aluno().getFirebaseUid(),new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),UUID.randomUUID().toString(),true));
+        try{
+            Long id=iniciarPublica(c,"IDA",rota.id());distribuir();
+            var inicio=entregaRepo.findAll().stream().filter(e->e.dispositivo.id.equals(d.id())&&"VIAGEM_INICIADA".equals(e.notificacao.tipo)&&id.equals(e.notificacao.contextoId)).findFirst().orElseThrow();
+            // Reproduz o estado persistido entre reservar() e confirmarEnvio().
+            inicio.estado="ENVIANDO";inicio.tentativas=1;inicio.proximaTentativa=clock.instant().plusSeconds(120);entregaRepo.saveAndFlush(inicio);
+            var p=new EntregaPushService.Pedido(inicio.id,inicio.notificacao.id,inicio.dispositivo.token,inicio.dispositivo.tokenHash,inicio.notificacao.titulo,inicio.notificacao.mensagem,1);
+            assertTrue(pushes.confirmarEnvio(p));
+            cancelamentoViagem.cancelar(id,c.dono().getFirebaseUid());
+            distribuir();
+            var cancelada=entregaRepo.findAll().stream().filter(e->e.dispositivo.id.equals(d.id())&&"VIAGEM_CANCELADA".equals(e.notificacao.tipo)&&id.equals(e.notificacao.contextoId)).findFirst().orElseThrow();
+            cancelada.estado="ENVIANDO";cancelada.tentativas=1;cancelada.proximaTentativa=clock.instant().plusSeconds(120);entregaRepo.saveAndFlush(cancelada);
+            var aviso=new EntregaPushService.Pedido(cancelada.id,cancelada.notificacao.id,cancelada.dispositivo.token,cancelada.dispositivo.tokenHash,cancelada.notificacao.titulo,cancelada.notificacao.mensagem,1);
+            assertAll("somente notificação pertinente deve ser enviada",
+                ()->assertFalse(pushes.confirmarEnvio(p)),
+                ()->assertEquals("CANCELADA",entregaRepo.findById(inicio.id).orElseThrow().estado),
+                ()->assertTrue(pushes.confirmarEnvio(aviso)));
+        }finally{dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());}
+    }
+
     @Test void consumidorRealMantemCentralSemFcmEEntregaTemRetryLimitado(){
         distribuir();var c=cenario();var d=dispositivos.registrar(c.aluno().getFirebaseUid(),new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),"worker-local-"+UUID.randomUUID(),true));iniciar(c,"IDA");
         new NotificacaoWorker(notificacoes,pushes,new FirebasePushGateway(false),reservas).executar();

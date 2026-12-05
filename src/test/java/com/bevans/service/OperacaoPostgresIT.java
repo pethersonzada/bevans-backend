@@ -43,7 +43,7 @@ class OperacaoPostgresIT extends OperacaoIntegrationTest {
         var painel=service.painel(com.bevans.model.TipoOperacao.VIAGEM,id,dono);
         var ultimo=painel.registros().getLast();
         service.alterarDono(com.bevans.model.TipoOperacao.VIAGEM,id,ultimo.id(),dono,
-            estado(com.bevans.model.EstadoOperacional.NAO_EMBARCOU,ultimo.versao()));
+            new com.bevans.dto.OperacaoDTO.Alteracao(com.bevans.model.EstadoOperacional.NAO_EMBARCOU,false,ultimo.versao(),null));
         gpsViagem.enviar(id,dono,new com.bevans.dto.PosicaoRequest("fix-ausencia",-8.05,-35.05,clock.instant(),5.0,6.0));
         var reserva=service.reservarMapbox(id,dono,0,1,3,true);
         org.junit.jupiter.api.Assertions.assertEquals(4,reserva.pontos().size());

@@ -26,6 +26,14 @@ class CorsSegurancaHttpTest extends BaseAutorizacaoHttpTest {
             .andExpect(header().string("Access-Control-Allow-Origin", origem))
             .andExpect(header().string("Access-Control-Allow-Headers", "authorization, content-type"));
     }
+    @Test void cabecalhosProtegemRespostasDeErroECache() throws Exception {
+        mvc.perform(get("/turmas/motorista/13").secure(true))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("X-Content-Type-Options","nosniff"))
+            .andExpect(header().string("X-Frame-Options","DENY"))
+            .andExpect(header().exists("Strict-Transport-Security"))
+            .andExpect(header().exists("Cache-Control"));
+    }
     @Test void preflightOrigemNaoAutorizada() throws Exception {
         mvc.perform(options("/turmas/13/passageiros")
                 .header("Origin", "https://hostil.exemplo.test")

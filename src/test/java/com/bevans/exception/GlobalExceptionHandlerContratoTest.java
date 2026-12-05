@@ -68,6 +68,12 @@ class GlobalExceptionHandlerContratoTest {
         );
     }
 
+    @Test void versaoConcorrenteRetorna409SemVazarDetalhes(){
+        var resposta=handler.versaoConcorrente(new org.springframework.dao.OptimisticLockingFailureException("segredo-sintetico"),request());
+        verificar(resposta,409,"Os dados foram alterados por outra operação. Atualize antes de tentar novamente.");
+        assertEquals("VERSAO_CONCORRENTE",((Map<?,?>)resposta.getBody()).get("codigo"));
+        assertFalse(resposta.getBody().toString().contains("segredo-sintetico"));
+    }
     @Test
     void falhaInternaRetorna500SemExporDetalhes() {
         verificar(

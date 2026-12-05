@@ -509,6 +509,12 @@ public class OperacaoService {
         var o=buscar(tipo,ref);dono(o,uid);var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);long a=rs.stream().filter(r->r.estado==EstadoOperacional.AGUARDANDO).count(),b=rs.stream().filter(r->r.estado==EstadoOperacional.EMBARCADO).count(),n=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU).count(),d=rs.stream().filter(r->r.estado==EstadoOperacional.DESEMBARCADO).count();
         return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade(),o.getOrdemRevisao(),alteracaoAtivaHabilitada&&ativa(o)&&o.tipo==TipoOperacao.VIAGEM?alteracoes.countByOperacaoIdAndEstado(o.id,"PENDENTE"):0);
     }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public OperacaoDTO.Snapshot snapshotViagem(Long ref,String uid){
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
+        if(!ativa(o))throw conflito("Viagem encerrada.");
+        return new OperacaoDTO.Snapshot(painel(TipoOperacao.VIAGEM,ref,uid),lerRoteiro(o.getRoteiroEfetivo()));
+    }
     // Solicitações são vinculadas à execução, não ao status diário genérico.
     private Usuario passageiroAlteracao(OperacaoViagem o,String uid){
         var u=usuario(uid);

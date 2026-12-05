@@ -12,6 +12,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers={OperacaoController.class,OperacaoExcursaoPublicoController.class,ExecucoesInscricaoPublicoController.class}) @Import({SecurityConfig.class,AccessPolicy.class})
 class OperacaoHttpTest extends BaseAutorizacaoHttpTest {
     @MockBean OperacaoService service;
+    @Test void snapshotExigeFirebaseSemCache() throws Exception {
+        mvc.perform(get("/operacoes/VIAGEM/5/snapshot")).andExpect(status().isUnauthorized());
+        identidade("motorista",usuario(1,"MOTORISTA"));
+        var painel=new com.bevans.dto.OperacaoDTO(1L,TipoOperacao.VIAGEM,5L,"IDA",new com.bevans.dto.OperacaoDTO.Contadores(0,0,0,0,0),java.util.List.of(),"PRIVADA",2);
+        when(service.snapshotViagem(5L,"motorista")).thenReturn(new com.bevans.dto.OperacaoDTO.Snapshot(painel,java.util.List.of(new com.bevans.dto.PontoColetaPrivadaDTO("ORIGEM",null,"Origem",-8,-35,java.util.List.of()),new com.bevans.dto.PontoColetaPrivadaDTO("DESTINO",null,"Destino",-8.3,-35.3,java.util.List.of()))));
+        try(var ignored=firebase("valido","motorista")){
+            mvc.perform(get("/operacoes/VIAGEM/5/snapshot").header("Authorization","Bearer valido"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.painel.ordemRevisao").value(2)).andExpect(jsonPath("$.roteiro[1].tipo").value("DESTINO"));
+        }verify(service).snapshotViagem(5L,"motorista");
+    }
     @Test void roteiroCompletoExigeFirebaseUsaReferenciaENaoPermiteCache() throws Exception {
         mvc.perform(get("/operacoes/VIAGEM/5/roteiro")).andExpect(status().isUnauthorized());
         identidade("motorista",usuario(1,"MOTORISTA"));

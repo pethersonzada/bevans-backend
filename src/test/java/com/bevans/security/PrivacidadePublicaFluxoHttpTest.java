@@ -233,4 +233,42 @@ class PrivacidadePublicaFluxoHttpTest {
             }
         }
     }
+
+    @Test void catalogoCursorNaoPulaItensQuandoUmaPublicacaoAnteriorSai() throws Exception {
+        var dono=usuario("MOTORISTA");var aluno=usuario("PASSAGEIRO");
+        String busca="Cursor fixture "+UUID.randomUUID();
+        List<Long> ids=new ArrayList<>();
+        for(int i=0;i<4;i++){
+            var t=new Turma();t.setNome("Fixture cursor");t.setTurno("NOITE");t.setMotorista(dono);t.setCapacidade(12);
+            var turma=turmas.criarTurma(t);
+            var rota=rotas.criar(dono.getId(),new RotaPublicaRequest(turma.getId(),busca+" "+i,"Caruaru",CategoriaRota.UNIVERSITARIA,
+                ModoRota.FLEXIVEL,i==3?"Outro ponto":"Terminal",-8.2,-35.9,"Campus",-8.3,-36.0,null,null,null,
+                EnumSet.allOf(DayOfWeek.class),LocalTime.of(7,0),LocalTime.of(18,0)));
+            rotas.publicar(rota.id(),dono.getId(),true);ids.add(rota.id());
+        }
+        String endpoint="/rotas-publicas/catalogo/cursor";
+        semTerceiros(mvc.perform(get(endpoint)).andExpect(status().isUnauthorized()).andReturn());
+        FirebaseAuth auth=mock(FirebaseAuth.class);FirebaseToken decoded=mock(FirebaseToken.class);
+        when(decoded.getUid()).thenReturn(aluno.getFirebaseUid());when(auth.verifyIdToken("fixture-cursor",true)).thenReturn(decoded);
+        try(var scope=mockStatic(FirebaseAuth.class)){
+            scope.when(FirebaseAuth::getInstance).thenReturn(auth);
+            var primeira=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
+                .header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
+            assertEquals(2,primeira.path("itens").size());
+            assertEquals(ids.get(0).longValue(),primeira.path("itens").get(0).path("id").asLong());
+            assertEquals(ids.get(1).longValue(),primeira.path("itens").get(1).path("id").asLong());
+            assertEquals("Terminal",primeira.path("itens").get(0).path("origem").asText());
+            assertEquals(ids.get(1).longValue(),primeira.path("proximoCursor").asLong());
+            rotas.publicar(ids.get(0),dono.getId(),false);
+            var segunda=semTerceiros(mvc.perform(get(endpoint).param("q",busca).param("origem","terminal").param("modo","FLEXIVEL").param("tamanho","2")
+                .param("cursor",primeira.path("proximoCursor").asText()).header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
+            assertEquals(1,segunda.path("itens").size());
+            assertEquals(ids.get(2).longValue(),segunda.path("itens").get(0).path("id").asLong());
+            assertTrue(segunda.path("proximoCursor").isNull());
+            mvc.perform(get(endpoint).param("cursor","-1").header("Authorization","Bearer fixture-cursor")).andExpect(status().isBadRequest());
+            mvc.perform(get(endpoint).param("tamanho","51").header("Authorization","Bearer fixture-cursor")).andExpect(status().isBadRequest());
+            var legado=semTerceiros(mvc.perform(get("/rotas-publicas/catalogo").param("q",busca).header("Authorization","Bearer fixture-cursor")).andExpect(status().isOk()).andReturn());
+            assertEquals(3,legado.path("total").asInt());
+        }
+    }
 }

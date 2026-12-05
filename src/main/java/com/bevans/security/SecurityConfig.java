@@ -122,6 +122,7 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.PUT,"/publico/excursoes/operacao/*/minha/estado").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(firebaseFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(new LimiteIdentidadeFilter(java.time.Clock.systemUTC()), FirebaseAuthenticationFilter.class)
             .addFilterBefore(new LimiteConvitesFilter(java.time.Clock.systemUTC(),
                 java.util.Arrays.stream(trustedProxyIps.split(","))
                     .map(String::trim).filter(s -> !s.isBlank())

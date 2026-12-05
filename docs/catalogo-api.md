@@ -50,4 +50,4 @@ Consulta por projeção escalar e lotes de ocupação, dias e favoritos:
 quatro consultas por página autenticada não vazia. Migração 036 adiciona
 índices para filtros exatos, dia e capacidade. Busca textual por trecho
 continua usando LIKE literal normalizado; b-tree não indexa infixo arbitrário.
-EXPLAIN ANALYZE e seletividade em base representativa ainda precisam ser aferidos.
+UpgradeMainSchemaPostgresIT executa EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) em 5.000 rotas sintéticas, após as migrações, para quatro consultas SQL equivalentes à projeção (cursor; cidade/categoria/modo; texto/turno/dia/vagas; favoritos). Os planos são publicados no log CATALOGO_EXPLAIN, sem desabilitar sequential scan. Não são benchmark da produção nem captura do SQL exato gerado pelo Hibernate.

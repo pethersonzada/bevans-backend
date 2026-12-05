@@ -1016,6 +1016,27 @@ class OperacaoIntegrationTest {
         }
     }
 
+    @Test void radarPublicoExigeParticipacaoAprovadaNaExecucaoEspecifica(){
+        var c=cenario();var outro=passageiroAdicional(c,-8.17);
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(c.turma().getId(),"Rota pública","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),null));
+        publicas.publicar(rota.id(),c.dono().getId(),true);
+        var pedido=embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(LocalDate.now(clock),"IDA",null,"Ponto aprovado",-8.12,-35.12,true,null));
+        embarques.analisar(pedido.id(),c.dono().getId(),StatusEmbarque.APROVADO);
+        var pendente=embarques.solicitar(rota.id(),outro.getId(),new EmbarqueRequest(LocalDate.now(clock),"IDA",null,"Ponto pendente",-8.13,-35.13,true,null));
+        assertEquals(StatusEmbarque.PENDENTE,pendente.status());
+        Long id=iniciarPublica(c,"IDA",rota.id());String dono=c.dono().getFirebaseUid(), autorizado=c.aluno().getFirebaseUid(), indevido=outro.getFirebaseUid();
+        var op=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow();
+        assertTrue(registros.findByOperacaoIdAndAlunoId(op.id,c.aluno().getId()).isPresent());
+        assertTrue(registros.findByOperacaoIdAndAlunoId(op.id,outro.getId()).isEmpty());
+        gpsViagem.enviar(id,dono,new PosicaoRequest("fix-radar-publico",-8.05,-35.05,clock.instant(),5.0,0.0));
+        assertEquals(-8.05,gpsViagem.consultar(id,autorizado).latitude());
+        assertTrue(gpsViagem.revalidarRadar(id,autorizado));
+        assertAll("matrícula aprovada não autoriza GPS de execução pública sem embarque aprovado",
+            ()->assertThrows(AccessDeniedException.class,()->gpsViagem.consultar(id,indevido)),
+            ()->assertThrows(AccessDeniedException.class,()->gpsViagem.radar(id,indevido)),
+            ()->assertThrows(AccessDeniedException.class,()->gpsViagem.revalidarRadar(id,indevido)));
+    }
+
     @Test void publicaFlexivelIncluiExcepcionalAprovadoSemMisturarPresencaPrivada(){
         var c=cenario();var r=publicas.criar(c.dono().getId(),new RotaPublicaRequest(c.turma().getId(),"Flexível","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),null));
         publicas.publicar(r.id(),c.dono().getId(),true);

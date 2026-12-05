@@ -30,8 +30,13 @@ afirmar distância/tempo caminhável. Calculada a cada consulta: mudanças no en
 ou paradas não substituem a escolha. Sem pontos/endereço, sugestão é nula.
 
 Escolha própria: `PUT /minha-parada`, body `{"paradaId":1,"versao":1}`;
-`DELETE /minha-parada` remove logicamente. Dono pode atribuir/remover explicitamente
-em `/passageiros/{alunoId}/parada`. Passageiro não altera outro aluno; só aprovados
+`DELETE /minha-parada?versao=1` remove logicamente. Dono pode atribuir/remover explicitamente
+em `/passageiros/{alunoId}/parada`; DELETE aceita o mesmo parâmetro `versao`.
+A revisão é obrigatória nos dois DELETEs: ausência retorna 400; revisão obsoleta
+retorna 409 sem alterar a escolha. Envie a revisão obtida no GET. Auditoria do
+frontend 99479da: busca por /coleta/, minha-parada, /parada e DELETE no
+repositório, seguida de inspeção dos chamadores encontrados, não identificou
+nenhum cliente desses DELETEs. O PUT de escolha continua com revisão no corpo. Passageiro não altera outro aluno; só aprovados
 recebem atribuição. Uma escolha por turma/sentido/aluno, preservada no banco.
 Troca de modo com escolhas ativas ou remoção/mudança de coordenadas/horário de
 parada usada retorna 409; remover/reconciliar escolhas primeiro. Mudanças de

@@ -39,6 +39,10 @@ public class ColetaPrivadaService {
     private ColetaPrivada coleta(Long id,String s){sentido(s);return coletas.findByTurmaIdAndSentido(id,s).orElse(null);}
     private List<ParadaPrivada> ativas(ColetaPrivada c){return c==null?List.of():paradas.findByColetaIdOrderByOrdemAscIdAsc(c.getId()).stream().filter(ParadaPrivada::isAtiva).toList();}
     private void coordenadas(Double lat,Double lon){if(lat==null||lon==null||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(lat==0&&lon==0))throw new IllegalArgumentException("Confirme coordenadas válidas.");}
+    private void coordenadasNovas(Double lat,Double lon){
+        coordenadas(lat,lon);
+        if(!TerritorioBrasil.contem(lat,lon))throw new IllegalArgumentException("Confirme um ponto dentro do Brasil.");
+    }
     @Transactional public ColetaPrivadaDTO configurar(Long id,String s,String uid,ColetaPrivadaRequest d){
         Turma t=turma(id,uid,true,true);sentido(s);inativa(id);semPlanos(id);ColetaPrivada c=coleta(id,s);
         if(d==null||d.modo()==null||d.paradas()==null||d.versao()==null)throw new IllegalArgumentException("Informe modo, versão e paradas.");
@@ -47,7 +51,11 @@ public class ColetaPrivadaService {
         var existentes=c==null?List.<ParadaPrivada>of():paradas.findByColetaIdOrderByOrdemAscIdAsc(c.getId());var porId=new HashMap<Long,ParadaPrivada>();existentes.forEach(p->porId.put(p.getId(),p));var ids=new HashSet<Long>();
         for(var p:d.paradas()){
             if(p==null||p.nome()==null||p.nome().isBlank()||p.nome().trim().length()>120||!Boolean.TRUE.equals(p.pontoConfirmado()))throw new IllegalArgumentException("Confirme nome e pin de cada parada.");
-            coordenadas(p.latitude(),p.longitude());if(p.id()!=null&&(!porId.containsKey(p.id())||!ids.add(p.id())))throw new IllegalArgumentException("Parada duplicada ou de outra turma/sentido.");
+            if(p.id()!=null&&(!porId.containsKey(p.id())||!ids.add(p.id())))throw new IllegalArgumentException("Parada duplicada ou de outra turma/sentido.");
+            var anterior=p.id()==null?null:porId.get(p.id());
+            // A revisão territorial só se aplica ao ponto novo ou às coordenadas alteradas.
+            if(anterior==null||!Objects.equals(p.latitude(),anterior.getLatitude())||!Objects.equals(p.longitude(),anterior.getLongitude()))
+                coordenadasNovas(p.latitude(),p.longitude());
         }
         if(c!=null)for(var e:escolhas.findByColetaIdAndAtivaTrue(c.getId())){
             var nova=d.paradas().stream().filter(p->Objects.equals(p.id(),e.getParada().getId())).findFirst().orElse(null);var antiga=e.getParada();
@@ -73,9 +81,11 @@ public class ColetaPrivadaService {
         var p=ativas(c).stream().filter(v->v.getId().equals(paradaId)).findFirst().orElseThrow(this::ausente);
         var e=escolhas.findByColetaIdAndAlunoId(c.getId(),aluno).orElseGet(EscolhaParadaPrivada::new);e.escolher(c,usuarios.findById(aluno).orElseThrow(this::ausente),p);escolhas.saveAndFlush(e);
     }
-    @Transactional public void removerEscolha(Long id,String s,String uid,Long alunoId){
+    @Transactional public void removerEscolha(Long id,String s,String uid,Long alunoId,Long versao){
         Turma t=turma(id,uid,false,true);Usuario u=usuario(uid);Long aluno=alunoId==null?u.getId():alunoId;
         if(!dono(t,u)&&!Objects.equals(aluno,u.getId()))throw new AccessDeniedException("Escolha de outro passageiro.");inativa(id);semPlanos(id);var c=coleta(id,s);
+        if(versao==null)throw new IllegalArgumentException("Informe a versão.");
+        if(versao!=(c==null?0L:c.getRevisao()))throw conflito("Paradas mudaram; atualize a versão.");
         if(c!=null)escolhas.findByColetaIdAndAlunoId(c.getId(),aluno).ifPresent(e->{e.remover();escolhas.save(e);});
     }
     private ColetaPrivadaDTO.Parada dto(ParadaPrivada p){return new ColetaPrivadaDTO.Parada(p.getId(),p.getNome(),p.getLatitude(),p.getLongitude(),p.getOrdem(),p.getHorario());}

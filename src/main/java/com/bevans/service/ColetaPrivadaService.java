@@ -38,7 +38,7 @@ public class ColetaPrivadaService {
     private void semPlanos(Long turma){if(presencas.possuiPlanejamento(turma,LocalDate.now(clock)))throw conflito("Há presenças planejadas: ajuste-as explicitamente antes de mudar a coleta.");}
     private ColetaPrivada coleta(Long id,String s){sentido(s);return coletas.findByTurmaIdAndSentido(id,s).orElse(null);}
     private List<ParadaPrivada> ativas(ColetaPrivada c){return c==null?List.of():paradas.findByColetaIdOrderByOrdemAscIdAsc(c.getId()).stream().filter(ParadaPrivada::isAtiva).toList();}
-    private void coordenadas(Double lat,Double lon){if(lat==null||lon==null||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(lat==0&&lon==0))throw new IllegalArgumentException("Confirme coordenadas válidas.");}
+    private void coordenadas(Double lat,Double lon){if(lat==null||lon==null||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(lat==0&&lon==0))throw new IllegalArgumentException("Confirme coordenadas válidas.");if(!TerritorioBrasil.contem(lat,lon))throw new IllegalArgumentException("Confirme um ponto dentro do Brasil.");}
     @Transactional public ColetaPrivadaDTO configurar(Long id,String s,String uid,ColetaPrivadaRequest d){
         Turma t=turma(id,uid,true,true);sentido(s);inativa(id);semPlanos(id);ColetaPrivada c=coleta(id,s);
         if(d==null||d.modo()==null||d.paradas()==null||d.versao()==null)throw new IllegalArgumentException("Informe modo, versão e paradas.");

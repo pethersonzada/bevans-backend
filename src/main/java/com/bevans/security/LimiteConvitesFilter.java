@@ -89,7 +89,19 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
         return real == null ? remoto : real;
     }
 
+    static String classeIdentidade(HttpServletRequest request) {
+        if(!"POST".equals(request.getMethod()))return null;
+        String uri=request.getRequestURI().substring(request.getContextPath().length());
+        if(uri.equals("/auth/login"))return "AUTH_LOGIN";
+        if(uri.equals("/usuarios/cadastrar"))return "AUTH_CADASTRO";
+        if(uri.matches("/turmas/entrar/[^/]+"))return "TURMA_CONVITE";
+        if(uri.equals("/responsaveis/vinculos"))return "RESPONSAVEL_CONVITE";
+        return null;
+    }
+
     private String classe(HttpServletRequest request) {
+        String identidade=classeIdentidade(request);
+        if(identidade!=null)return identidade;
         String uri = request.getRequestURI().substring(request.getContextPath().length());
         // Leituras operacionais não disputam a quota de escrita/convites.
         if ("GET".equals(request.getMethod())
@@ -123,7 +135,11 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
     }
     private synchronized boolean permitir(String ip,String classe,Escopo escopo) {
         renovarJanela();
-        int limite="CONSULTA".equals(classe)?LIMITE_CONSULTA:LIMITE_PADRAO;
+        int limite=switch(classe){
+            case "CONSULTA" -> LIMITE_CONSULTA;
+            case "AUTH_CADASTRO" -> 30;
+            default -> LIMITE_PADRAO;
+        };
         String grupo=classe+"|"+(escopo==null?"SEM_ESCOPO":escopo.excursaoId());
         Map<String,Integer> limites=new HashMap<>();
         limites.put("G|"+grupo,LIMITE_GLOBAL);
@@ -134,9 +150,8 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(
-                request.getContextPath() + "/publico/excursoes/")
-                || "OPTIONS".equals(request.getMethod());
+        return "OPTIONS".equals(request.getMethod()) || (classeIdentidade(request)==null &&
+                !request.getRequestURI().startsWith(request.getContextPath()+"/publico/excursoes/"));
     }
 
     @Override
@@ -147,7 +162,7 @@ public class LimiteConvitesFilter extends OncePerRequestFilter {
         String ip=origem(request), tipo=classe(request);
         boolean admitido=admitir(ip,tipo);
         Escopo escopo=null;
-        if(admitido){
+        if(admitido&&classeIdentidade(request)==null){
             try{escopo=resolver.apply(request);}
             catch(org.springframework.dao.DataAccessException ex){
                 HttpErrorWriter.write(request,response,503,"Consulta temporariamente indisponível.");return;

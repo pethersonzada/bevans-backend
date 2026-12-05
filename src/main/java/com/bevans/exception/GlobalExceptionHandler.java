@@ -171,6 +171,14 @@ public class GlobalExceptionHandler {
         return resposta(HttpStatus.CONFLICT, "A alteração conflita com dados existentes ou vínculos do recurso.", request);
     }
 
+    @ExceptionHandler({org.springframework.dao.OptimisticLockingFailureException.class,jakarta.persistence.OptimisticLockException.class})
+    public ResponseEntity<Object> versaoConcorrente(Exception ex,WebRequest request) {
+        var resultado=resposta(HttpStatus.CONFLICT,"Os dados foram alterados por outra operação. Atualize antes de tentar novamente.",request);
+        var campos=new LinkedHashMap<Object,Object>((Map<?,?>)resultado.getBody());
+        campos.put("codigo","VERSAO_CONCORRENTE");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(campos);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> erroInterno(
             Exception ex,

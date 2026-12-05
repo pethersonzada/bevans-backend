@@ -83,6 +83,19 @@ class CatalogoIntegrationTest {
             assertTrue(grande.itens().stream().allMatch(v->v.favorita()&&v.dias().equals(List.of(DayOfWeek.MONDAY))&&v.vagas().disponiveis()==12));
             assertEquals(consultasPequena,consultasGrande);
             assertEquals(4,consultasGrande,"Uma projeção, uma ocupação, um lote de dias e um lote de favoritos");
+            // O APK anterior continua usando offset: comprovar também que suas
+            // consultas não crescem linearmente com a quantidade de itens.
+            em.clear();stats.clear();
+            var legadoPequeno=service.buscar(vazio(),0,2,uid,true);
+            long consultasLegadoPequeno=stats.getPrepareStatementCount();
+            em.clear();stats.clear();
+            var legadoGrande=service.buscar(vazio(),0,20,uid,true);
+            long consultasLegadoGrande=stats.getPrepareStatementCount();
+            assertEquals(2,legadoPequeno.itens().size());
+            assertEquals(20,legadoGrande.itens().size());
+            assertEquals(25,legadoGrande.total());
+            assertTrue(legadoGrande.itens().stream().allMatch(v->v.favorita()&&v.dias().equals(List.of(DayOfWeek.MONDAY))&&v.vagas().disponiveis()==12));
+            assertEquals(consultasLegadoPequeno,consultasLegadoGrande,"O catálogo legado também não pode executar uma consulta por item");
         } finally { stats.clear();stats.setStatisticsEnabled(anterior); }
     }
 }

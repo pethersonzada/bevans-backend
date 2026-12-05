@@ -91,7 +91,7 @@ class UpgradeMainSchemaPostgresIT {
                 from generate_series(1000,5999) g
                 """);
             s.executeUpdate("insert into rota_publica_dias(rota_id,dia) select id,'MONDAY' from rotas_publicas");
-            s.executeUpdate("insert into aluno_turma(turma_id,aluno_id,status) select id,1,'APROVADO' from turmas where id>=1000");
+            s.executeUpdate("insert into aluno_turma(id,turma_id,aluno_id,status) select id,id,1,'APROVADO' from turmas where id>=1000");
             s.executeUpdate("insert into rotas_favoritas(usuario_id,rota_id,ativo) select 1,id,true from rotas_publicas where id%3=0");
             s.execute("analyze turmas");s.execute("analyze rotas_publicas");s.execute("analyze rota_publica_dias");
             s.execute("analyze aluno_turma");s.execute("analyze rotas_favoritas");

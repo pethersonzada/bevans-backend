@@ -85,7 +85,13 @@ public class SecurityConfig {
             org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
-        http.csrf(csrf -> csrf.disable())
+        http.headers(h -> h.withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
+                @Override public <O extends org.springframework.security.web.header.HeaderWriterFilter> O postProcess(O filter) {
+                    // CVE-2026-22732: mitigação oficial enquanto a plataforma é atualizada.
+                    filter.setShouldWriteHeadersEagerly(true);return filter;
+                }
+            }))
+            .csrf(csrf -> csrf.disable())
             .cors(org.springframework.security.config.Customizer.withDefaults())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .httpBasic(b -> b.disable())

@@ -56,7 +56,7 @@ class OperacaoIntegrationTest {
         var e=new Endereco();e.setUsuario(a);e.setLatitude(-8.1);e.setLongitude(-35.1);e=enderecos.save(e);var f=new Endereco();f.setUsuario(a);f.setLatitude(-8.2);f.setLongitude(-35.2);f=enderecos.save(f);
         var p=new Presenca();p.setTurma(t);p.setUsuario(a);p.setData(LocalDate.now(clock));p.setStatus("AMBOS");p.setEnderecoIda(e);p.setEnderecoVolta(f);presencas.save(p);return new Cenario(t,d,a);
     }
-    private Usuario passageiroAdicional(Cenario c,double latitude){
+    protected Usuario passageiroAdicional(Cenario c,double latitude){
         var a=usuario("PASSAGEIRO");
         var v=new AlunoTurma();v.setTurma(c.turma());v.setAluno(a);v.setStatus("APROVADO");vinculos.save(v);
         var ida=new Endereco();ida.setUsuario(a);ida.setLatitude(latitude);ida.setLongitude(-35.1);ida=enderecos.save(ida);
@@ -632,17 +632,16 @@ class OperacaoIntegrationTest {
         }
     }
 
-    @Test void movimentoConfiavelBloqueiaEdicaoNoServidor() {
+    @Test void movimentoNaoBloqueiaRestauracaoDaOrdem() {
         var c = cenario();
         passageiroAdicional(c, -8.16);
         String uid = c.dono().getFirebaseUid();
         Long viagem = iniciar(c, "VOLTA");
         var antes = service.ordemAtiva(viagem, uid);
         gpsViagem.enviar(viagem,uid,new PosicaoRequest("movimento", -8.2, -35.2, clock.instant(), 5.0, 6.0));
-        assertTrue(service.ordemAtiva(viagem,uid).emMovimento());
-        var erro = assertThrows(ResponseStatusException.class, () -> service.salvarOrdemAtiva(viagem, uid,
-                new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR")));
-        assertTrue(erro.getReason().contains("Pare"));
+        assertFalse(service.ordemAtiva(viagem,uid).emMovimento());
+        service.salvarOrdemAtiva(viagem, uid,new OrdemRoteiroDTO.Pedido(antes.versao(), antes.sugerida(), "SALVAR"));
+        assertEquals(antes.sugerida(),SequenciaOperacional.chaves(service.roteiroViagem(viagem,uid)));
     }
 
     @Test void preferidaMantemAOrdemRelativaDosPresentesEIncluiNovos() {

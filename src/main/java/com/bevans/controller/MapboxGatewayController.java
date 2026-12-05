@@ -3,6 +3,8 @@ package com.bevans.controller;
 import com.bevans.security.AccessPolicy;
 import com.bevans.service.MapboxGateway;
 import jakarta.validation.Valid;
+import java.time.Instant;
+import java.util.UUID;
 import jakarta.validation.constraints.*;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -15,7 +17,15 @@ public class MapboxGatewayController {
     private final AccessPolicy access;
     public MapboxGatewayController(MapboxGateway gateway,AccessPolicy access){this.gateway=gateway;this.access=access;}
     public record Pedido(@NotNull @PositiveOrZero Long revisao,@NotNull @Min(1) Integer inicio,
-        @NotNull @Min(1) Integer fim,@NotNull MapboxGateway.Tentativa tentativa){}
+        @NotNull @Min(1) Integer fim,@NotNull MapboxGateway.Tentativa tentativa,Origem origem,UUID requestId){
+        public Pedido(Long revisao,Integer inicio,Integer fim,MapboxGateway.Tentativa tentativa){
+            this(revisao,inicio,fim,tentativa,null,null);
+        }
+        @Override public String toString(){return "PedidoDirections[dados privados]";}
+    }
+    public record Origem(Double latitude,Double longitude,Double accuracy,Double heading,Double speed,Instant observadoEm){
+        @Override public String toString(){return "OrigemDirections[dados privados]";}
+    }
     @PostMapping("/{id}/directions")
     public ResponseEntity<MapboxGateway.Resultado> navegar(@PathVariable Long id,@Valid @RequestBody Pedido p){
         var r=gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa());

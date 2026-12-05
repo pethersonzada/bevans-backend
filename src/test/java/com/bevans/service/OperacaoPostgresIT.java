@@ -26,15 +26,21 @@ class OperacaoPostgresIT extends OperacaoIntegrationTest {
         org.junit.jupiter.api.Assertions.assertEquals(-8.05,reserva.pontos().getFirst().latitude());
         org.junit.jupiter.api.Assertions.assertEquals(-8.1,reserva.pontos().get(1).latitude());
         org.junit.jupiter.api.Assertions.assertEquals(1L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
-        org.junit.jupiter.api.Assertions.assertEquals("EmCurso",org.junit.jupiter.api.Assertions.assertThrows(
-            OrcamentoMatrizViaria.Indisponivel.class,()->service.reservarMapbox(id,dono,0,1,2,true)).codigo());
-        ((Relogio)clock).agora=clock.instant().plusSeconds(15);
+        org.junit.jupiter.api.Assertions.assertEquals(2L,org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+            ()->service.reservarMapbox(id,dono,0,1,2,true),"Segundo token da rajada").consultas());
+        org.junit.jupiter.api.Assertions.assertEquals(3L,org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+            ()->service.reservarMapbox(id,dono,0,1,2,true),"Terceiro token da rajada").consultas());
+        var bloqueio=org.junit.jupiter.api.Assertions.assertThrows(
+            OrcamentoMatrizViaria.Indisponivel.class,()->service.reservarMapbox(id,dono,0,1,2,true));
+        org.junit.jupiter.api.Assertions.assertEquals("EmCurso",bloqueio.codigo());
+        org.junit.jupiter.api.Assertions.assertEquals(12L,bloqueio.espera());
+        ((Relogio)clock).agora=clock.instant().plusSeconds(12);
         service.reservarMapbox(id,dono,0,1,2,true);
-        org.junit.jupiter.api.Assertions.assertEquals(2L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
+        org.junit.jupiter.api.Assertions.assertEquals(4L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
         cancelamentoViagem.cancelar(id,dono);
         org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
             ()->service.reservarMapbox(id,dono,0,1,2,true));
-        org.junit.jupiter.api.Assertions.assertEquals(2L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
+        org.junit.jupiter.api.Assertions.assertEquals(4L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
     }
 
     @org.junit.jupiter.api.Test void gatewayAceitaPrimeiroPontoMesmoComAusenciaPosterior(){

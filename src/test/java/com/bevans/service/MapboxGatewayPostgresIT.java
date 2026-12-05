@@ -34,6 +34,9 @@ class MapboxGatewayPostgresIT {
                 jdbc.update("INSERT INTO consumo_matriz_viaria VALUES (DATE '2025-01-01','DIRECTIONS_IDA',2),(DATE '2025-01-01','DIRECTIONS_VOLTA',3)");
                 ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/032-gateway-mapbox.sql"));
                 ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/034-limite-directions-viagem.sql"));
+                // RED ainda não contém a 037; a suíte dedicada afirma sua existência.
+                var nova=new FileSystemResource("docs/migrations/037-token-bucket-navegacao.sql");
+                if(nova.exists())ScriptUtils.executeSqlScript(c,nova);
             }
             assertEquals(5L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE mes=DATE '2025-01-01' AND modalidade='DIRECTIONS_TOTAL'",Long.class));
             var tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
@@ -47,17 +50,13 @@ class MapboxGatewayPostgresIT {
             };
             try(var pool=Executors.newFixedThreadPool(2)){
                 var a=pool.submit(pedido);var b=pool.submit(pedido);largada.countDown();
-                assertNotEquals(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS));
+                assertTrue(a.get(10,TimeUnit.SECONDS)&&b.get(10,TimeUnit.SECONDS),"Dois pedidos simultâneos cabem nos três tokens");
             }
             var reiniciado=new OrcamentoMatrizViaria(jdbc,clock,20,80);
             // Uma viagem pode ultrapassar 300 sem perder o intervalo ou a cota global.
-            for(long n=2;n<=301;n++){
+            for(long n=3;n<=301;n++){
                 clock.avancar(15);
                 assertEquals(n,tx.<Long>execute(s->reiniciado.reservarNavegacao(1L)).longValue());
-                if(n==100||n==300){
-                    var espera=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.execute(s->reiniciado.reservarNavegacao(1L)));
-                    assertEquals("EmCurso",espera.codigo());assertEquals(15L,espera.espera());
-                }
             }
             assertEquals(301L,jdbc.queryForObject("SELECT consultas FROM mapbox_navegacao WHERE viagem_id=1",Long.class));
             for(long n=1;n<=299;n++){

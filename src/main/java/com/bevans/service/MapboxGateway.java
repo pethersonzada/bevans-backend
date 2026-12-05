@@ -7,6 +7,8 @@ import java.net.URLEncoder;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Clock;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.StringJoiner;
 import java.util.concurrent.Semaphore;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,23 +20,36 @@ public class MapboxGateway {
     private final OperacaoService operacoes;
     private final OrcamentoMatrizViaria orcamento;
     private final HttpClient http;
+    private final Clock clock;
     private final String token;
     private final boolean habilitado;
     private final ObjectMapper json = new ObjectMapper();
     private final Semaphore vagas = new Semaphore(4);
     public enum Tentativa { RAIO, PADRAO }
-    public record Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados) {
+    public record Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String origemUsada,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String motivoFallback,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String fonte) {
+        public Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados){
+            this(estado,codigo,revisao,consultasDirections,retryAfterSegundos,dados,null,null,null);
+        }
         @Override public String toString(){return "ResultadoMapbox[estado="+estado+",codigo="+codigo+"]";}
     }
     @org.springframework.beans.factory.annotation.Autowired
     public MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,
         @Value("${APP_MAPBOX_NAVIGATION_GATEWAY_ENABLED:false}") boolean habilitado,
-        @Value("${APP_MAPBOX_DIRECTIONS_TOKEN:${APP_MAPBOX_MATRIX_TOKEN:}}") String token){
+        @Value("${APP_MAPBOX_DIRECTIONS_TOKEN:${APP_MAPBOX_MATRIX_TOKEN:}}") String token,Clock clock){
         this(operacoes,orcamento,habilitado,token,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
-            .followRedirects(HttpClient.Redirect.NEVER).build());
+            .followRedirects(HttpClient.Redirect.NEVER).build(),clock);
+    }
+    public MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token){
+        this(operacoes,orcamento,habilitado,token,Clock.systemUTC());
     }
     MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http){
-        this.operacoes=operacoes;this.orcamento=orcamento;this.habilitado=habilitado;this.token=token.trim();this.http=http;
+        this(operacoes,orcamento,habilitado,token,http,Clock.systemUTC());
+    }
+    MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http,Clock clock){
+        this.operacoes=operacoes;this.orcamento=orcamento;this.habilitado=habilitado;this.token=token.trim();this.http=http;this.clock=clock;
     }
     private Resultado local(String codigo,long revisao,Long consultas,long espera){
         return new Resultado("LOCAL",codigo,revisao,consultas,espera,null);

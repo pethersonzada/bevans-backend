@@ -333,4 +333,17 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         assertAll(()->assertEquals("CLIENTE",r.campo("origemUsada")),
             ()->assertFalse(requests.element().uri().getQuery().contains("bearings="),"Sem rumo confiável, omitir bearings"));
     }
+
+    @Test void payloadInvalidoDoTitularNaoAlteraEstadoDaNavegacao()throws Exception{
+        preparar(25);var v=viagem(false);UUID id=UUID.randomUUID();
+        var invalid=chamar(v,v.uid(),-1,0,2,origem(-8.05,94),id);
+        assertEquals(400,invalid.status());
+        assertEquals(0,requests.size());assertEquals(0L,consultas(v));assertEquals(0L,global());
+        assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM mapbox_navegacao WHERE viagem_id=?",Long.class,v.id()));
+        var valido=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+        viaria(valido);assertEquals("MAPBOX",valido.campo("fonte"));assertEquals(1,requests.size());
+        var segundoInvalido=chamar(v,v.uid(),-1,0,2,origem(-8.05,94),id);
+        assertEquals(400,segundoInvalido.status());
+        assertEquals(1,requests.size());assertEquals(1L,consultas(v));assertEquals(1L,global());
+    }
 }

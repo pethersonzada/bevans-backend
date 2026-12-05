@@ -28,7 +28,9 @@ public class MapboxGatewayController {
     }
     @PostMapping("/{id}/directions")
     public ResponseEntity<MapboxGateway.Resultado> navegar(@PathVariable Long id,@Valid @RequestBody Pedido p){
-        var r=gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa());
+        var r=p.origem()==null&&p.requestId()==null
+            ? gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa())
+            : gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa(),p.origem(),p.requestId());
         var resposta=ResponseEntity.ok().cacheControl(CacheControl.noStore());
         if(r.retryAfterSegundos()>0)resposta.header("Retry-After",Long.toString(r.retryAfterSegundos()));
         return resposta.body(r);

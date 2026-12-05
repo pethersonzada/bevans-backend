@@ -85,7 +85,12 @@ public class SecurityConfig {
             org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
-        http.headers(h -> h.withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
+        http.headers(h -> h.cacheControl(c -> c.disable())
+                // Política única da API: impedir cache de qualquer resposta autenticada.
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Cache-Control","no-store"))
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Pragma","no-cache"))
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Expires","0"))
+                .withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
                 @Override public <O extends org.springframework.security.web.header.HeaderWriterFilter> O postProcess(O filter) {
                     // CVE-2026-22732: mitigação oficial enquanto a plataforma é atualizada.
                     filter.setShouldWriteHeadersEagerly(true);return filter;

@@ -51,6 +51,8 @@ class ColetaPrivadaFluxoHttpTest {
         when(decoded.getUid()).thenReturn(aluno.getFirebaseUid());when(auth.verifyIdToken("valido",true)).thenReturn(decoded);
         try(var scope=mockStatic(FirebaseAuth.class)){
             scope.when(FirebaseAuth::getInstance).thenReturn(auth);
+            mvc.perform(delete(base+"/minha-parada").header("Authorization","Bearer valido")).andExpect(status().isBadRequest());
+            assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"IDA",aluno.getFirebaseUid(),null).escolhidaId());
             mvc.perform(delete(base+"/minha-parada").param("versao",String.valueOf(cfg.versao()-1)).header("Authorization","Bearer valido")).andExpect(status().isConflict());
             assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"IDA",aluno.getFirebaseUid(),null).escolhidaId());
             mvc.perform(delete(base+"/minha-parada").param("versao",String.valueOf(cfg.versao())).header("Authorization","Bearer valido")).andExpect(status().isOk());
@@ -68,6 +70,8 @@ class ColetaPrivadaFluxoHttpTest {
         when(decoded.getUid()).thenReturn(dono.getFirebaseUid());when(auth.verifyIdToken("valido",true)).thenReturn(decoded);
         try(var scope=mockStatic(FirebaseAuth.class)){
             scope.when(FirebaseAuth::getInstance).thenReturn(auth);
+            mvc.perform(delete(endpoint).header("Authorization","Bearer valido")).andExpect(status().isBadRequest());
+            assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"VOLTA",aluno.getFirebaseUid(),null).escolhidaId());
             mvc.perform(delete(endpoint).param("versao",String.valueOf(cfg.versao()-1)).header("Authorization","Bearer valido")).andExpect(status().isConflict());
             assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"VOLTA",aluno.getFirebaseUid(),null).escolhidaId());
             mvc.perform(delete(endpoint).param("versao",String.valueOf(cfg.versao())).header("Authorization","Bearer valido")).andExpect(status().isOk());

@@ -40,4 +40,38 @@ class ColetaPrivadaFluxoHttpTest {
         }
         p=presencas.findByUsuarioIdAndTurmaIdAndData(aluno.getId(),t.getId(),p.getData()).orElseThrow();assertEquals(a.getId(),p.getEnderecoIda().getId());assertEquals(b.getId(),p.getEnderecoVolta().getId());
     }
+
+    @Test void removerEscolhaComVersaoObsoletaPreservaParadaDoPassageiro() throws Exception {
+        var dono=usuario("MOTORISTA");var aluno=usuario("PASSAGEIRO");var t=new Turma();t.setNome("Privada teste");t.setMotorista(dono);t.setCapacidade(12);t=turmas.save(t);
+        var v=new AlunoTurma();v.setTurma(t);v.setAluno(aluno);v.setStatus("APROVADO");vinculos.save(v);
+        var cfg=service.configurar(t.getId(),"IDA",dono.getFirebaseUid(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of(new ColetaPrivadaRequest.Parada(null,"Praça teste",-8.2,-35.2,null,true))));
+        service.escolher(t.getId(),"IDA",aluno.getFirebaseUid(),null,cfg.paradas().get(0).id(),cfg.versao());
+        String base="/turmas/"+t.getId()+"/coleta/IDA";
+        FirebaseAuth auth=mock(FirebaseAuth.class);FirebaseToken decoded=mock(FirebaseToken.class);
+        when(decoded.getUid()).thenReturn(aluno.getFirebaseUid());when(auth.verifyIdToken("valido",true)).thenReturn(decoded);
+        try(var scope=mockStatic(FirebaseAuth.class)){
+            scope.when(FirebaseAuth::getInstance).thenReturn(auth);
+            mvc.perform(delete(base+"/minha-parada").param("versao",String.valueOf(cfg.versao()-1)).header("Authorization","Bearer valido")).andExpect(status().isConflict());
+            assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"IDA",aluno.getFirebaseUid(),null).escolhidaId());
+            mvc.perform(delete(base+"/minha-parada").param("versao",String.valueOf(cfg.versao())).header("Authorization","Bearer valido")).andExpect(status().isOk());
+            assertNull(service.consultar(t.getId(),"IDA",aluno.getFirebaseUid(),null).escolhidaId());
+        }
+    }
+
+    @Test void removerAtribuicaoComVersaoObsoletaPreservaParadaDoPassageiro() throws Exception {
+        var dono=usuario("MOTORISTA");var aluno=usuario("PASSAGEIRO");var t=new Turma();t.setNome("Privada teste");t.setMotorista(dono);t.setCapacidade(12);t=turmas.save(t);
+        var v=new AlunoTurma();v.setTurma(t);v.setAluno(aluno);v.setStatus("APROVADO");vinculos.save(v);
+        var cfg=service.configurar(t.getId(),"VOLTA",dono.getFirebaseUid(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of(new ColetaPrivadaRequest.Parada(null,"Praça teste",-8.2,-35.2,null,true))));
+        service.escolher(t.getId(),"VOLTA",dono.getFirebaseUid(),aluno.getId(),cfg.paradas().get(0).id(),cfg.versao());
+        String endpoint="/turmas/"+t.getId()+"/coleta/VOLTA/passageiros/"+aluno.getId()+"/parada";
+        FirebaseAuth auth=mock(FirebaseAuth.class);FirebaseToken decoded=mock(FirebaseToken.class);
+        when(decoded.getUid()).thenReturn(dono.getFirebaseUid());when(auth.verifyIdToken("valido",true)).thenReturn(decoded);
+        try(var scope=mockStatic(FirebaseAuth.class)){
+            scope.when(FirebaseAuth::getInstance).thenReturn(auth);
+            mvc.perform(delete(endpoint).param("versao",String.valueOf(cfg.versao()-1)).header("Authorization","Bearer valido")).andExpect(status().isConflict());
+            assertEquals(cfg.paradas().get(0).id(),service.consultar(t.getId(),"VOLTA",aluno.getFirebaseUid(),null).escolhidaId());
+            mvc.perform(delete(endpoint).param("versao",String.valueOf(cfg.versao())).header("Authorization","Bearer valido")).andExpect(status().isOk());
+            assertNull(service.consultar(t.getId(),"VOLTA",aluno.getFirebaseUid(),null).escolhidaId());
+        }
+    }
 }

@@ -106,4 +106,61 @@ class ColetaPrivadaIntegrationTest {
         assertThrows(IllegalArgumentException.class,()->service.configurar(c.id(),"VOLTA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,pontos)));
         assertTrue(service.consultar(c.id(),"VOLTA",c.aluno(),null).paradas().isEmpty());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest(name="{0}")
+    @org.junit.jupiter.params.provider.CsvSource({
+        "Boa Viagem Recife,-8.131714,-34.901320",
+        "Itamaraca Forte Orange,-7.793153,-34.841814",
+        "Porto de Galinhas Praca das Esculturas,-8.50601,-35.0006",
+        "Fernando de Noronha Vila dos Remedios,-3.84219,-32.41114",
+        "Florianopolis Praca XV,-27.59751,-48.54977",
+        "Santos Praca da Independencia,-23.966938,-46.332820",
+        "Ilhabela Pier da Vila,-23.777599,-45.359209",
+        "Marajo Soure,-0.716667,-48.523333",
+        "Foz do Iguacu,-25.54778,-54.58806",
+        "Santana do Livramento,-30.89083,-55.53278",
+        "Tabatinga,-4.23116,-69.93858"
+    })
+    void aceitaPontoPublicoEmLitoralIlhasEFronteiras(String nome,double lat,double lon){
+        var c=cenario();
+        var cfg=service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of(new ColetaPrivadaRequest.Parada(null,nome,lat,lon,null,true))));
+        assertEquals(lat,cfg.paradas().get(0).latitude());
+        assertEquals(lon,cfg.paradas().get(0).longitude());
+    }
+    @Autowired ParadaPrivadaRepository repoParadas;
+    @Test void paradaLegadaForaDoPoligonoPermiteEditarSemMoverMasNaoAceitaNovaCoordenadaInvalida(){
+        var c=cenario();var cfg=configurar(c,"IDA");
+        var antiga=repoParadas.findById(cfg.paradas().get(0).id()).orElseThrow();
+        // Simula dado anterior à introdução da validação territorial.
+        antiga.configurar(antiga.getColeta(),"Legada",-16.5,-68.15,0,null);
+        repoParadas.saveAndFlush(antiga);
+        var editada=service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,cfg.versao(),List.of(
+            new ColetaPrivadaRequest.Parada(antiga.getId(),"Legada renomeada",-16.5,-68.15,null,true),
+            ponto(cfg.paradas().get(1).id(),"B",-8.2))));
+        assertEquals(-16.5,editada.paradas().get(0).latitude());
+        assertEquals("Legada renomeada",editada.paradas().get(0).nome());
+        assertEquals(-8.2,editada.paradas().get(1).latitude());
+        assertThrows(IllegalArgumentException.class,()->service.configurar(c.id(),"IDA",c.dono(),new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,editada.versao(),List.of(
+            new ColetaPrivadaRequest.Parada(antiga.getId(),"Legada renomeada",-16.6,-68.15,null,true),
+            ponto(cfg.paradas().get(1).id(),"B",-8.2)))));
+        assertEquals(-16.5,service.consultar(c.id(),"IDA",c.aluno(),null).paradas().get(0).latitude());
+    }
+    @Test void enderecoLegadoForaDoPoligonoNaoBloqueiaConsulta(){
+        var c=cenario();configurar(c,"IDA");var a=endereco(c,-16.5);
+        a.setLongitude(-68.15);enderecos.saveAndFlush(a);
+        assertNotNull(service.consultar(c.id(),"IDA",c.aluno(),a.getId()).sugestao());
+    }
+    @Test void extremosLegadosForaDoPoligonoNaoBloqueiamPlanejamentoEOperacao(){
+        var c=cenario();var cfg=configurar(c,"IDA");
+        var t=turmas.findById(c.id()).orElseThrow();t.setOrigemLatitude(-16.5);t.setOrigemLongitude(-68.15);
+        turmas.saveAndFlush(t);
+        service.escolher(c.id(),"IDA",c.aluno(),null,cfg.paradas().get(0).id(),cfg.versao());
+        presenca(c,"IDA");
+        var plano=service.planejar(c.id(),"IDA",c.dono(),false);
+        assertEquals(-16.5,plano.get(0).latitude());
+        viagens.iniciarRota(c.id(),"IDA");
+        assertNotNull(service.consultar(c.id(),"IDA",c.aluno(),null).viagemId());
+        viagens.encerrarRota(c.id());
+        assertNull(service.consultar(c.id(),"IDA",c.aluno(),null).viagemId());
+    }
 }

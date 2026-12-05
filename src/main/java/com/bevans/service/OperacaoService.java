@@ -252,13 +252,12 @@ public class OperacaoService {
         var livres = livresOrdenadas.iterator();
         var sugerida = atuais.stream().map(p -> fixas.contains(p) ? p : livres.next()).toList();
         return new OrdemRoteiroDTO(tokenAtiva(o, rs), o.getOrdemRevisao() == 0 ? "VIGENTE" : "MANUAL",
-                emMovimento(o, uid), false, "ORIGINAL", itens(pontos, fixas, rs), sugerida);
+                false, false, "ORIGINAL", itens(pontos, fixas, rs), sugerida);
     }
     @Transactional
     public void salvarOrdemAtiva(Long ref, String uid, OrdemRoteiroDTO.Pedido pedido) {
         var o = buscar(TipoOperacao.VIAGEM, ref); dono(o, uid);
         lock(o); em.refresh(o); validarAtivaEditavel(o);
-        if (emMovimento(o, uid)) throw conflito("Pare o veículo antes de editar a ordem.");
         var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         exigirVersao(pedido, tokenAtiva(o, rs)); exigirAcaoSalvar(pedido);
         var pontos = lerRoteiro(o.getRoteiroEfetivo());
@@ -460,27 +459,19 @@ public class OperacaoService {
         if(!ativa(o)||revisao!=o.getOrdemRevisao())throw conflito("Viagem encerrada ou roteiro desatualizado.");
         if(!habilitado)throw new OrcamentoMatrizViaria.Indisponivel("Desativado",0);
         var pontos=lerRoteiro(o.getRoteiroEfetivo());
-        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
-        // Não permite solicitar um trecho já resolvido. Para rota fixa,
-        // pontos sem passageiros continuam disponíveis no sufixo oficial.
-        int ultimaResolvida=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU||
-            r.estado==EstadoOperacional.DESEMBARCADO||
-            ("IDA".equals(o.sentido)&&r.estado==EstadoOperacional.EMBARCADO))
-            .mapToInt(r->r.ordem).max().orElse(0);
-        int primeiro=Math.min(ultimaResolvida+1,pontos.size()-1);
-        if(inicio<primeiro||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
-            throw conflito("Selecione um trecho válido do roteiro restante.");
+        // O gateway calcula geometria, não confirma visitas. O cliente possui
+        // progresso local em rotas fixas; estados de passageiros não são um cursor.
+        // Autorizar somente índices do snapshot oficial vigente.
+        if(inicio<1||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
+            throw new OrcamentoMatrizViaria.Indisponivel("TrechoLocal",15);
         var fix=gpsViagem.consultar(ref,uid);
         if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||
             fix.precisao()==null||fix.precisao()>35)
             throw new OrcamentoMatrizViaria.Indisponivel("SemGps",0);
         var coords=new ArrayList<CoordenadaMapbox>();
-        boolean gps=inicio==primeiro;
-        if(gps)coords.add(new CoordenadaMapbox(fix.latitude(),fix.longitude()));
-        else{
-            var anterior=pontos.get(inicio-1);
-            coords.add(new CoordenadaMapbox(anterior.latitude(),anterior.longitude()));
-        }
+        // Cada pedido do cliente representa um trajeto a partir da van.
+        boolean gps=true;
+        coords.add(new CoordenadaMapbox(fix.latitude(),fix.longitude()));
         for(int i=inicio;i<=fim;i++){
             var p=pontos.get(i);coords.add(new CoordenadaMapbox(p.latitude(),p.longitude()));
         }

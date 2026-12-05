@@ -11,8 +11,7 @@ sequencial. Não executar em produção durante homologação.
 - `APP_MAPBOX_MATRIX_MONTHLY_ELEMENTS=90000` (elementos, já existente)
 - `APP_MAPBOX_MATRIX_DAILY_ELEMENTS=3000` (elementos)
 - Tetos de refinamento IDA/VOLTA existentes continuam adicionais ao global.
-- `APP_MAPBOX_DIRECTIONS_TRIP_REQUESTS=100` (limite base, de 1 a 300).
-- `APP_MAPBOX_DIRECTIONS_TRIP_BONUS_REQUESTS=200` (reserva extra automática, de 0 a 300 menos o limite base). A soma não pode exceder 300; configuração inválida bloqueia reservas com `ContadorIndisponivel`. A primeira reserva bônus confirmada gera WARN `directions_bonus` após commit, sem coordenadas ou credenciais. Por padrão 100 reservas normais + 200 bônus = 300; ambas consomem os mesmos orçamentos globais. Sem reset por revisão, dia, mês, reinício ou troca de dispositivo. Aplicar **034-limite-directions-viagem.sql** após 033 antes do novo JAR; mantém contagens anteriores. Se a 034 já foi aplicada, aumentar o limite não exige nova migração. Variável definida no ambiente prevalece sobre o padrão. O cliente novo confia exclusivamente nas reservas confirmadas pelo servidor.
+- Sem teto individual por viagem. Contadores, cooldown e cotas globais permanecem; não há reset. Aplicar **034-limite-directions-viagem.sql** após 033 se ainda não aplicada.
 - A 032 soma os contadores mensais Directions IDA/VOLTA existentes ao total.
   Como não havia histórico diário, atribui conservadoramente o consumo do mês
   ao dia UTC da migração. O consumo diário normaliza no dia seguinte.
@@ -33,13 +32,11 @@ Content-Type: application/json
 {"revisao":0,"inicio":1,"fim":2,"tentativa":"RAIO"}
 ```
 
-Índices inclusivos no roteiro oficial (origem índice 0). Primeira perna começa
-no GPS recente, aceito pelo servidor e precisão <=35 m; trechos posteriores
-usam o ponto oficial anterior como origem. Máximo 24 pontos de destino por
+Índices inclusivos no roteiro oficial (origem índice 0). Cada pedido começa
+no GPS recente, aceito pelo servidor e precisão <=35 m. Máximo 24 pontos de destino por
 requisição; nenhuma coordenada, token, URL ou perfil de roteamento vem do
 cliente. Apenas motorista titular da turma/operação, viagem ativa e revisão
-vigente. Índice anterior ao último ponto resolvido ou revisão antiga retorna
-409. Não suporta excursões nesta primeira versão.
+vigente. Revisão antiga retorna 409; índices fora do snapshot retornam TrechoLocal. Estados dos passageiros não bloqueiam o cálculo de geometria. Não suporta excursões nesta primeira versão.
 
 Cada chamada faz **uma** tentativa externa; RAIO restringe o encaixe da
 origem; PADRAO é alternativa explícita. Não há retry automático. Intervalo
@@ -52,13 +49,13 @@ distribuída para prévias Matrix/refinamento, apenas a proteção dos limites.
 
 Resposta 200 sem cache:
 ```json
-{"estado":"LOCAL","codigo":"Orcamento","revisao":0,"consultasDirections":null,"retryAfterSegundos":0,"dados":null}
+{"estado":"LOCAL","codigo":"OrcamentoGlobal","revisao":0,"consultasDirections":null,"retryAfterSegundos":0,"dados":null}
 ```
 Em VIARIA/Ok, dados contém code/routes/waypoints para o validador já existente
 do frontend. Retry-After também é enviado no cabeçalho quando positivo.
 LOCAL nunca oferece geometria inventada; cliente deve manter roteiro oficial,
 orientação local e geometria anterior somente se válida para a revisão.
-Orcamento: teto da viagem, não repetir automaticamente. OrcamentoGlobal: limite diário/mensal compartilhado, aguardar e tentar novamente com backoff; não marca a viagem como esgotada. Limite/EmCurso: aguardar prazo.
+OrcamentoGlobal: limite diário/mensal compartilhado, aguardar e tentar novamente com backoff; não marca a viagem como esgotada. Limite/EmCurso: aguardar prazo.
 NoRoute/NoSegment: alternativa explícita pode consumir mais uma reserva.
 Rejeições de autorização, entrada inválida e revisão antiga não consomem cota.
 Não registrar URL externa, token, coordenadas, resposta ou mensagem de exceção.

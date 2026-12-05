@@ -37,6 +37,20 @@ class OperacaoPostgresIT extends OperacaoIntegrationTest {
         org.junit.jupiter.api.Assertions.assertEquals(2L,telemetrias.findById(id).orElseThrow().getConsultasDirections());
     }
 
+    @org.junit.jupiter.api.Test void gatewayAceitaPrimeiroPontoMesmoComAusenciaPosterior(){
+        var c=cenario();passageiroAdicional(c,-8.17);
+        Long id=iniciar(c,"IDA");String dono=c.dono().getFirebaseUid();
+        var painel=service.painel(com.bevans.model.TipoOperacao.VIAGEM,id,dono);
+        var ultimo=painel.registros().getLast();
+        service.alterarDono(com.bevans.model.TipoOperacao.VIAGEM,id,ultimo.id(),dono,
+            estado(com.bevans.model.EstadoOperacional.NAO_EMBARCOU,ultimo.versao()));
+        gpsViagem.enviar(id,dono,new com.bevans.dto.PosicaoRequest("fix-ausencia",-8.05,-35.05,clock.instant(),5.0,6.0));
+        var reserva=service.reservarMapbox(id,dono,0,1,3,true);
+        org.junit.jupiter.api.Assertions.assertEquals(4,reserva.pontos().size());
+        org.junit.jupiter.api.Assertions.assertEquals(-8.05,reserva.pontos().getFirst().latitude());
+        org.junit.jupiter.api.Assertions.assertTrue(reserva.origemGps());
+    }
+
     @DynamicPropertySource static void postgres(DynamicPropertyRegistry r)throws Exception{
         String schema="operacao_"+UUID.randomUUID().toString().replace("-","");String url="jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="+schema;
         try(var c=DriverManager.getConnection(url,"postgres","local-test-only")){

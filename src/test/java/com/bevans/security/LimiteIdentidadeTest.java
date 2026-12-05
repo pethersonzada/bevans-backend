@@ -10,7 +10,7 @@ class LimiteIdentidadeTest {
     @Test void trocaDeIpNaoContornaLimiteEOutrasIdentidadesContinuam() throws Exception{
         var filtro=new LimiteIdentidadeFilter(Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"),ZoneOffset.UTC));
         try{
-            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("uid-teste",null,List.of()));
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(java.util.UUID.randomUUID().toString(),null,List.of()));
             for(int i=0;i<11;i++){
                 var r=new MockHttpServletRequest("POST","/turmas/entrar/5");r.setRemoteAddr("198.51.100."+i);
                 var s=new MockHttpServletResponse();filtro.doFilter(r,s,(x,y)->{});
@@ -19,7 +19,7 @@ class LimiteIdentidadeTest {
             for(String uri:List.of("/auth/login","/responsaveis/vinculos","/viagens/5/directions")){
                 var s=new MockHttpServletResponse();filtro.doFilter(new MockHttpServletRequest("POST",uri),s,(x,y)->{});assertEquals(200,s.getStatus());
             }
-            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("outra-conta",null,List.of()));
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(java.util.UUID.randomUUID().toString(),null,List.of()));
             var s=new MockHttpServletResponse();filtro.doFilter(new MockHttpServletRequest("POST","/turmas/entrar/5"),s,(x,y)->{});assertEquals(200,s.getStatus());
         }finally{SecurityContextHolder.clearContext();}
     }

@@ -62,4 +62,27 @@ class CatalogoIntegrationTest {
         assertThrows(IllegalArgumentException.class,()->service.buscar(vazio(),-1,20));
         assertThrows(IllegalArgumentException.class,()->service.buscar(vazio(),0,51));
     }
+
+    @Test void cursorTemNumeroConstanteDeConsultasComFavoritos() {
+        var passageiro=usuario("PASSAGEIRO");Long uid=passageiro.getId();
+        for(int i=0;i<25;i++){
+            var rota=criar("Cursor "+i,"Caruaru",CategoriaRota.UNIVERSITARIA,true,12);
+            var fav=new FavoritoRota();fav.setUsuario(passageiro);fav.setRota(em.find(RotaPublica.class,rota.id()));fav.setAtivo(true);em.persist(fav);
+        }
+        em.flush();em.clear();
+        var stats=em.getEntityManager().getEntityManagerFactory().unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean anterior=stats.isStatisticsEnabled();stats.setStatisticsEnabled(true);
+        try {
+            stats.clear();
+            var pequena=service.buscarCursor(vazio(),"Terminal",ModoRota.FIXA,null,2,uid,true);
+            long consultasPequena=stats.getPrepareStatementCount();
+            em.clear();stats.clear();
+            var grande=service.buscarCursor(vazio(),"Terminal",ModoRota.FIXA,null,20,uid,true);
+            long consultasGrande=stats.getPrepareStatementCount();
+            assertEquals(2,pequena.itens().size());assertEquals(20,grande.itens().size());
+            assertTrue(grande.itens().stream().allMatch(v->v.favorita()&&v.dias().equals(List.of(DayOfWeek.MONDAY))&&v.vagas().disponiveis()==12));
+            assertEquals(consultasPequena,consultasGrande);
+            assertEquals(4,consultasGrande,"Uma projeção, uma ocupação, um lote de dias e um lote de favoritos");
+        } finally { stats.clear();stats.setStatisticsEnabled(anterior); }
+    }
 }

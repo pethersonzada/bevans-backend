@@ -160,6 +160,20 @@ class LimiteConvitesTest {
         var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(a,b)->{});assertEquals(200,resposta.getStatus());
     }
 
+    @Test void protegeCadastroEConvitesSemLimitarGps() throws Exception {
+        var filtro=new LimiteConvitesFilter(Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"),ZoneOffset.UTC));
+        for(int i=0;i<31;i++){
+            var r=new MockHttpServletRequest("POST","/usuarios/cadastrar");r.setRemoteAddr("203.0.113.8");r.addHeader("X-Real-IP","198.51.100."+i);
+            var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(x,y)->{});assertEquals(i==30?429:200,resposta.getStatus());
+        }
+        for(String uri:java.util.List.of("/auth/login","/turmas/entrar/5","/responsaveis/vinculos")){
+            for(int i=0;i<61;i++){
+                var r=new MockHttpServletRequest("POST",uri);r.setRemoteAddr("203.0.113.8");
+                var resposta=new MockHttpServletResponse();filtro.doFilter(r,resposta,(x,y)->{});assertEquals(i==60?429:200,resposta.getStatus());
+            }
+        }
+        var resposta=new MockHttpServletResponse();filtro.doFilter(new MockHttpServletRequest("PUT","/viagens/5/localizacao"),resposta,(x,y)->{});assertEquals(200,resposta.getStatus());
+    }
     @Test void limiteGlobalNaoPodeSerContornadoTrocandoIp() throws Exception {
         var filtro=new LimiteConvitesFilter(Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"),ZoneOffset.UTC));var chamadas=new AtomicInteger();
         for(int i=0;i<601;i++){

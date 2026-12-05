@@ -85,7 +85,18 @@ public class SecurityConfig {
             org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
-        http.csrf(csrf -> csrf.disable())
+        http.headers(h -> h.cacheControl(c -> c.disable())
+                // Política única da API: impedir cache de qualquer resposta autenticada.
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Cache-Control","no-store"))
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Pragma","no-cache"))
+                .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Expires","0"))
+                .withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
+                @Override public <O extends org.springframework.security.web.header.HeaderWriterFilter> O postProcess(O filter) {
+                    // CVE-2026-22732: mitigação oficial enquanto a plataforma é atualizada.
+                    filter.setShouldWriteHeadersEagerly(true);return filter;
+                }
+            }))
+            .csrf(csrf -> csrf.disable())
             .cors(org.springframework.security.config.Customizer.withDefaults())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .httpBasic(b -> b.disable())
@@ -122,6 +133,7 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.PUT,"/publico/excursoes/operacao/*/minha/estado").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(firebaseFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(new LimiteIdentidadeFilter(java.time.Clock.systemUTC()), FirebaseAuthenticationFilter.class)
             .addFilterBefore(new LimiteConvitesFilter(java.time.Clock.systemUTC(),
                 java.util.Arrays.stream(trustedProxyIps.split(","))
                     .map(String::trim).filter(s -> !s.isBlank())

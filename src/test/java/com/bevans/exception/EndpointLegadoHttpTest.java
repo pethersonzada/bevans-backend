@@ -28,5 +28,12 @@ class EndpointLegadoHttpTest {
             .andExpect(jsonPath("$.timestamp").exists())
             .andExpect(jsonPath("$.erro").isString())
             .andExpect(jsonPath("$.caminho").value("/presenca/marcar"));
+        mvc.perform(post("/presenca/marcar")
+                .accept(MediaType.APPLICATION_XML)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isGone())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+            .andExpect(jsonPath("$.status").value(410));
     }
 }

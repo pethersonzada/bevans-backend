@@ -208,7 +208,7 @@ public class OperacaoService {
         rs.forEach(r -> estados.put(r.aluno.getId(), r.estado));
         Set<String> fixas = new HashSet<>(EXTREMOS);
         boolean voltaPrivada = "PRIVADA".equals(o.viagem.getModalidade()) && "VOLTA".equals(o.sentido);
-        int ultimaResolvida = -1;
+        int ultimaResolvida = conclusoesValidas(o,pontos,rs).size();
         for (int i = 1; i < pontos.size()-1; i++) {
             var p = pontos.get(i);
             boolean elegivel = !p.passageiros().isEmpty() && p.passageiros().stream().allMatch(a ->
@@ -231,7 +231,7 @@ public class OperacaoService {
     }
     private String tokenAtiva(OperacaoViagem o, List<RegistroOperacional> rs) {
         return SequenciaOperacional.versao(o.id + ":" + o.getOrdemRevisao() + ":" +
-                rs.stream().map(r -> r.id + "/" + r.versao + "/" + r.estado).toList());
+                rs.stream().map(r -> r.id + "/" + r.versao + "/" + r.estado).toList()+":"+new TreeMap<>(o.getConclusoesParadas()));
     }
     private void validarAtivaEditavel(OperacaoViagem o) {
         if (!ativa(o)) throw conflito("Viagem encerrada.");
@@ -263,7 +263,7 @@ public class OperacaoService {
         var pontos = lerRoteiro(o.getRoteiroEfetivo());
         var nova = SequenciaOperacional.aplicar(pontos, pedido.chaves(), fixasAtivas(o, pontos, rs));
         if (!SequenciaOperacional.chaves(pontos).equals(pedido.chaves())) {
-            o.revisarOrdem(jsonOrdem(nova));
+            revisarRoteiroComConclusoes(o,nova);
             publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
             if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),nova,clock.instant());
             var indice = new HashMap<Long,Integer>();
@@ -509,11 +509,79 @@ public class OperacaoService {
         var o=buscar(tipo,ref);dono(o,uid);var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);long a=rs.stream().filter(r->r.estado==EstadoOperacional.AGUARDANDO).count(),b=rs.stream().filter(r->r.estado==EstadoOperacional.EMBARCADO).count(),n=rs.stream().filter(r->r.estado==EstadoOperacional.NAO_EMBARCOU).count(),d=rs.stream().filter(r->r.estado==EstadoOperacional.DESEMBARCADO).count();
         return new OperacaoDTO(o.id,o.tipo,o.referenciaId,o.sentido,new OperacaoDTO.Contadores(rs.size(),a,b,n,d),rs.stream().map(this::dto).toList(),o.viagem==null?null:o.viagem.getModalidade(),o.getOrdemRevisao(),alteracaoAtivaHabilitada&&ativa(o)&&o.tipo==TipoOperacao.VIAGEM?alteracoes.countByOperacaoIdAndEstado(o.id,"PENDENTE"):0);
     }
+    // As chaves seguem o índice/tipo/id do snapshot usado pelo aplicativo.
+    private String chaveConclusao(PontoColetaPrivadaDTO ponto,int indice){
+        return indice+":"+ponto.tipo()+":"+(ponto.paradaId()==null?"":ponto.paradaId());
+    }
+    private boolean paradaResolvida(OperacaoViagem o,PontoColetaPrivadaDTO ponto,List<RegistroOperacional> rs){
+        var estados=new HashMap<Long,EstadoOperacional>();
+        for(var r:rs)if(!r.revogado&&r.aluno!=null)estados.put(r.aluno.getId(),r.estado);
+        boolean desembarque="DESTINO".equals(ponto.tipo())||
+                ("PRIVADA".equals(o.viagem.getModalidade())&&"VOLTA".equals(o.sentido));
+        for(var a:ponto.passageiros()){
+            var estado=estados.get(a.getId());
+            if(estado==null||estado==EstadoOperacional.AGUARDANDO||(desembarque&&estado==EstadoOperacional.EMBARCADO))return false;
+        }
+        return !"DESTINO".equals(ponto.tipo())||rs.stream().filter(r->!r.revogado)
+            .allMatch(r->r.estado==EstadoOperacional.NAO_EMBARCOU||r.estado==EstadoOperacional.DESEMBARCADO);
+    }
+    private List<String> conclusoesValidas(OperacaoViagem o,List<PontoColetaPrivadaDTO> pontos,List<RegistroOperacional> rs){
+        var validas=new ArrayList<String>();
+        for(int i=1;i<pontos.size();i++){
+            var chave=chaveConclusao(pontos.get(i),i);
+            if(!Objects.equals(o.getConclusoesParadas().get(chave),o.getOrdemRevisao())||!paradaResolvida(o,pontos.get(i),rs))break;
+            validas.add(chave);
+        }
+        return List.copyOf(validas);
+    }
+    private void revisarRoteiroComConclusoes(OperacaoViagem o,List<PontoColetaPrivadaDTO> novos){
+        if(o.getConclusoesParadas().isEmpty()){o.revisarOrdem(jsonOrdem(novos));return;}
+        var anteriores=lerRoteiro(o.getRoteiroEfetivo());
+        var validas=conclusoesValidas(o,anteriores,registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id));
+        var preservadas=new ArrayList<String>();
+        for(int i=1;i<Math.min(anteriores.size(),novos.size());i++){
+            var chave=chaveConclusao(anteriores.get(i),i);
+            if(!validas.contains(chave)||!jsonOrdem(anteriores.get(i)).equals(jsonOrdem(novos.get(i))))break;
+            preservadas.add(chave);
+        }
+        o.revisarOrdem(jsonOrdem(novos));
+        o.getConclusoesParadas().clear();
+        for(var chave:preservadas)o.getConclusoesParadas().put(chave,o.getOrdemRevisao());
+    }
+    @Transactional
+    public OperacaoDTO.Snapshot concluirParada(Long ref,String uid,OperacaoDTO.ConclusaoParadaRequest pedido){
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        var turma=o.viagem.getTurma();
+        if(turma.isExcluido()||!Objects.equals(turma.getMotorista().getId(),o.motorista.getId()))throw new AccessDeniedException("Operação indisponível.");
+        if(pedido==null||pedido.revisao()==null||pedido.chave()==null||pedido.concluida()==null)
+            throw new IllegalArgumentException("Informe revisão, parada e conclusão.");
+        if(!ativa(o)||pedido.revisao()!=o.getOrdemRevisao())throw conflito("Viagem encerrada ou roteiro desatualizado.");
+        var pontos=lerRoteiro(o.getRoteiroEfetivo());
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        int indice=-1;
+        for(int i=1;i<pontos.size();i++)if(chaveConclusao(pontos.get(i),i).equals(pedido.chave())){indice=i;break;}
+        if(indice<1)throw conflito("Parada fora do roteiro vigente.");
+        var validas=new ArrayList<>(conclusoesValidas(o,pontos,rs));
+        if(pedido.concluida()){
+            if(!validas.contains(pedido.chave())){
+                if(indice!=validas.size()+1||!paradaResolvida(o,pontos.get(indice),rs))
+                    throw conflito("Resolva os passageiros e conclua as paradas em ordem.");
+                validas.add(pedido.chave());
+            }
+        }else if(indice<=validas.size())validas.subList(indice-1,validas.size()).clear();
+        var novo=new HashMap<String,Long>();
+        for(var chave:validas)novo.put(chave,o.getOrdemRevisao());
+        if(!novo.equals(o.getConclusoesParadas())){
+            o.getConclusoesParadas().clear();o.getConclusoesParadas().putAll(novo);
+        }
+        return new OperacaoDTO.Snapshot(painel(TipoOperacao.VIAGEM,ref,uid),pontos,List.copyOf(validas));
+    }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public OperacaoDTO.Snapshot snapshotViagem(Long ref,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
         if(!ativa(o))throw conflito("Viagem encerrada.");
-        return new OperacaoDTO.Snapshot(painel(TipoOperacao.VIAGEM,ref,uid),lerRoteiro(o.getRoteiroEfetivo()));
+        var pontos=lerRoteiro(o.getRoteiroEfetivo());
+        return new OperacaoDTO.Snapshot(painel(TipoOperacao.VIAGEM,ref,uid),pontos,conclusoesValidas(o,pontos,registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id)));
     }
     // Solicitações são vinculadas à execução, não ao status diário genérico.
     private Usuario passageiroAlteracao(OperacaoViagem o,String uid){
@@ -683,7 +751,7 @@ public class OperacaoService {
         pontos.remove(ordem);
         r.revogado=true;r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
         for(var outroRegistro:rs)if(outroRegistro.ordem>ordem)outroRegistro.ordem--;
-        o.revisarOrdem(jsonOrdem(pontos));
+        revisarRoteiroComConclusoes(o,pontos);
         publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
         if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
         presencas.save(p);registros.flush();operacoes.flush();
@@ -768,7 +836,7 @@ public class OperacaoService {
                 r.latitude=a.latitude;r.longitude=a.longitude;
                 r.autor="USUARIO:"+usuario(uid).getId();r.origem="MOTORISTA";r.atualizadoEm=clock.instant();
             }
-            o.revisarOrdem(jsonOrdem(pontos));
+            revisarRoteiroComConclusoes(o,pontos);
             publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
             if (telemetria != null) telemetria.revisar(o.viagem,o.getOrdemRevisao(),pontos,clock.instant());
             var turma=o.viagem.getTurma();
@@ -868,7 +936,13 @@ public class OperacaoService {
         if(d.estado()==EstadoOperacional.DESEMBARCADO&&r.estado!=EstadoOperacional.EMBARCADO&&!desembarqueDireto)throw conflito("Desembarque exige embarque válido anterior.");
         var anterior=r.estado;r.estado=d.estado();r.autor=autor;r.origem=origem;r.atualizadoEm=clock.instant();registros.saveAndFlush(r);
         var e=new EventoOperacional();e.registro=r;e.anterior=anterior;e.novo=r.estado;e.autor=autor;e.origem=origem;e.criadoEm=r.atualizadoEm;e.correcao=corrigir;e.motivo=corrigir?d.motivo().trim():null;e.versaoRegistro=r.versao;eventos.saveAndFlush(e);
-        if(o.tipo==TipoOperacao.VIAGEM)publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
+        if(o.tipo==TipoOperacao.VIAGEM){
+            if(!o.getConclusoesParadas().isEmpty()){
+                var validas=conclusoesValidas(o,lerRoteiro(o.getRoteiroEfetivo()),registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id));
+                o.getConclusoesParadas().keySet().retainAll(validas);
+            }
+            publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
+        }
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,r.id,corrigir?"ESTADO_CORRIGIDO":r.estado==EstadoOperacional.EMBARCADO?"EMBARQUE_CONFIRMADO":r.estado==EstadoOperacional.DESEMBARCADO?"DESEMBARQUE_CONFIRMADO":"NAO_EMBARCOU","REGISTRO:"+r.id+":"+r.versao));return dto(r);
     }
     @Transactional(readOnly=true) public List<OperacaoDTO.Evento> historico(TipoOperacao tipo,Long ref,Long registro,String uid){var o=buscar(tipo,ref);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return historico(r);}

@@ -13,4 +13,8 @@ public interface RotaPublicaRepository extends JpaRepository<RotaPublica,Long>, 
     Page<RotaPublica> findAll(Specification<RotaPublica> filtro,Pageable pagina);
     Optional<RotaPublica> findByTurmaId(Long turmaId);
     List<RotaPublica> findByTurmaMotoristaId(Long motoristaId);
+
+    interface DiaRota { Long getRotaId(); java.time.DayOfWeek getDia(); }
+    @org.springframework.data.jpa.repository.Query("select r.id as rotaId, d as dia from RotaPublica r join r.dias d where r.id in :ids")
+    List<DiaRota> diasDasRotas(@org.springframework.data.repository.query.Param("ids") List<Long> ids);
 }

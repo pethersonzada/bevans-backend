@@ -68,11 +68,66 @@ class UpgradeMainSchemaPostgresIT {
                 s.executeUpdate("update execucoes_excursao set estado='FINALIZADA' where excursao_id=99");assertEquals(1,s.executeUpdate(execucao.formatted("VOLTA")));
                 assertEquals("23505",assertThrows(SQLException.class,()->s.executeUpdate(execucao.formatted("IDA"))).getSQLState());
             }
+            // A reaplicação da migração de índices não altera os dados nem duplica índices.
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/036-catalogo-cursor-indices.sql"));
+            validarPlanosCatalogo(c);
         }
         var factory=new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(ds);factory.setPackagesToScan("com.bevans.model");factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
         factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto","validate",
                 "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
         try{factory.afterPropertiesSet();assertNotNull(factory.getObject());}finally{factory.destroy();}
+    }
+
+    /** Base descartável e sintética, sem forçar o planner a utilizar índices. */
+    private void validarPlanosCatalogo(Connection c) throws SQLException {
+        String alfabeto="áàâãäéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝŸ";
+        String simples="aaaaaeeeeiiiiooooouuuucnyyaaaaaeeeeiiiiooooouuuucnyy";
+        try(var s=c.createStatement()){
+            s.executeUpdate("insert into turmas(id,motorista_id,nome,turno,capacidade) select g,1,'Fixture','NOITE',12 from generate_series(1000,5999) g");
+            s.executeUpdate("""
+                insert into rotas_publicas(id,turma_id,nome,cidade,categoria,modo,origem_nome,origem_latitude,origem_longitude,
+                    destino_nome,destino_latitude,destino_longitude,campus,publicada,ativa)
+                select g,g,'Fixture','Cidade '||(g%20),case when g%3=0 then 'ESCOLAR' else 'UNIVERSITARIA' end,
+                    case when g%2=0 then 'FIXA' else 'FLEXIVEL' end,'Terminal',-8,-35,'Campus',-8.3,-36,'Campus Saúde',g%7<>0,true
+                from generate_series(1000,5999) g
+                """);
+            s.executeUpdate("insert into rota_publica_dias(rota_id,dia) select id,'MONDAY' from rotas_publicas");
+            s.executeUpdate("insert into aluno_turma(id,turma_id,aluno_id,status) select id,id,1,'APROVADO' from turmas where id>=1000");
+            s.executeUpdate("insert into rotas_favoritas(usuario_id,rota_id,ativo) select 1,id,true from rotas_publicas where id%3=0");
+            s.execute("analyze turmas");s.execute("analyze rotas_publicas");s.execute("analyze rota_publica_dias");
+            s.execute("analyze aluno_turma");s.execute("analyze rotas_favoritas");
+            String base="select r.id,t.id,r.nome,m.nome,r.cidade,r.categoria,r.modo,r.origem_nome,r.destino_nome,r.campus,r.regiao,t.turno,r.horario_ida,r.horario_volta,t.capacidade "+
+                "from rotas_publicas r join turmas t on t.id=r.turma_id and not t.excluido left join usuarios m on m.id=t.motorista_id "+
+                "where r.publicada and r.ativa and t.capacidade is not null and r.id>2000";
+            String cidade=" and lower(translate(r.cidade,'"+alfabeto+"','"+simples+"'))='cidade 4'";
+            String modo=" and r.categoria='UNIVERSITARIA' and r.modo='FIXA'";
+            String turno=" and lower(translate(t.turno,'"+alfabeto+"','"+simples+"'))='noite'";
+            String dia=" and exists(select 1 from rota_publica_dias d where d.rota_id=r.id and d.dia='MONDAY')";
+            String vagas=" and (select count(*) from aluno_turma a where a.turma_id=t.id and a.status='APROVADO' and not a.excluido)<t.capacidade";
+            String texto=" and lower(translate(r.origem_nome,'"+alfabeto+"','"+simples+"')) like '%terminal%'"+
+                " and lower(translate(r.destino_nome,'"+alfabeto+"','"+simples+"')) like '%campus%'"+
+                " and lower(translate(r.campus,'"+alfabeto+"','"+simples+"')) like '%saude%'";
+            String favorito=" and exists(select 1 from rotas_favoritas f where f.rota_id=r.id and f.usuario_id=1 and f.ativo)";
+            Map<String,String> consultas=new LinkedHashMap<>();
+            consultas.put("cursor",base);consultas.put("cidade_categoria_modo",base+cidade+modo);
+            consultas.put("texto_turno_dia_vagas",base+cidade+modo+texto+turno+dia+vagas);
+            consultas.put("favoritos",base+favorito+dia+vagas);
+            for(var consulta:consultas.entrySet()){
+                String sql=consulta.getValue()+" order by r.id limit 21";
+                try(var rs=s.executeQuery("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql)){
+                    assertTrue(rs.next());String plano=rs.getString(1);
+                    var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(plano).get(0);
+                    assertTrue(json.has("Execution Time"));assertEquals(21,json.path("Plan").path("Actual Rows").asInt());
+                    System.out.println("CATALOGO_EXPLAIN "+consulta.getKey()+" "+json.toString());
+                }catch(java.io.IOException e){throw new AssertionError("Plano JSON inválido",e);}
+            }
+            for(String idx:List.of("idx_catalogo_publicadas_id","idx_catalogo_cidade_normalizada_id","idx_catalogo_categoria_modo_id",
+                    "idx_catalogo_modo_id","idx_catalogo_turno_normalizado_id","idx_catalogo_dia_rota","idx_catalogo_ocupacao_turma")){
+                try(var rs=s.executeQuery("select count(*) from pg_indexes where schemaname=current_schema() and indexname='"+idx+"'")){
+                    assertTrue(rs.next());assertEquals(1,rs.getInt(1),idx);
+                }
+            }
+        }
     }
 }

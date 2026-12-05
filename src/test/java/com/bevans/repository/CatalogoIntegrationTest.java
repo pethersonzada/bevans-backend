@@ -62,4 +62,40 @@ class CatalogoIntegrationTest {
         assertThrows(IllegalArgumentException.class,()->service.buscar(vazio(),-1,20));
         assertThrows(IllegalArgumentException.class,()->service.buscar(vazio(),0,51));
     }
+
+    @Test void cursorTemNumeroConstanteDeConsultasComFavoritos() {
+        var passageiro=usuario("PASSAGEIRO");Long uid=passageiro.getId();
+        for(int i=0;i<25;i++){
+            var rota=criar("Cursor "+i,"Caruaru",CategoriaRota.UNIVERSITARIA,true,12);
+            var fav=new FavoritoRota();fav.setUsuario(passageiro);fav.setRota(em.find(RotaPublica.class,rota.id()));fav.setAtivo(true);em.persist(fav);
+        }
+        em.flush();em.clear();
+        var stats=em.getEntityManager().getEntityManagerFactory().unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean anterior=stats.isStatisticsEnabled();stats.setStatisticsEnabled(true);
+        try {
+            stats.clear();
+            var pequena=service.buscarCursor(vazio(),"Terminal",ModoRota.FIXA,null,2,uid,true);
+            long consultasPequena=stats.getPrepareStatementCount();
+            em.clear();stats.clear();
+            var grande=service.buscarCursor(vazio(),"Terminal",ModoRota.FIXA,null,20,uid,true);
+            long consultasGrande=stats.getPrepareStatementCount();
+            assertEquals(2,pequena.itens().size());assertEquals(20,grande.itens().size());
+            assertTrue(grande.itens().stream().allMatch(v->v.favorita()&&v.dias().equals(List.of(DayOfWeek.MONDAY))&&v.vagas().disponiveis()==12));
+            assertEquals(consultasPequena,consultasGrande);
+            assertEquals(4,consultasGrande,"Uma projeção, uma ocupação, um lote de dias e um lote de favoritos");
+            // O APK anterior continua usando offset: comprovar também que suas
+            // consultas não crescem linearmente com a quantidade de itens.
+            em.clear();stats.clear();
+            var legadoPequeno=service.buscar(vazio(),0,2,uid,true);
+            long consultasLegadoPequeno=stats.getPrepareStatementCount();
+            em.clear();stats.clear();
+            var legadoGrande=service.buscar(vazio(),0,20,uid,true);
+            long consultasLegadoGrande=stats.getPrepareStatementCount();
+            assertEquals(2,legadoPequeno.itens().size());
+            assertEquals(20,legadoGrande.itens().size());
+            assertEquals(25,legadoGrande.total());
+            assertTrue(legadoGrande.itens().stream().allMatch(v->v.favorita()&&v.dias().equals(List.of(DayOfWeek.MONDAY))&&v.vagas().disponiveis()==12));
+            assertEquals(consultasLegadoPequeno,consultasLegadoGrande,"O catálogo legado também não pode executar uma consulta por item");
+        } finally { stats.clear();stats.setStatisticsEnabled(anterior); }
+    }
 }

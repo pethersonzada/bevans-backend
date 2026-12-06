@@ -588,4 +588,142 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
             fail("Líder interrompido", ex);
         }
     }
+
+    @Test void quintoSeguidorDaMesmaChaveRecebeEmCursoSemConsumirCota() throws Exception {
+        preparar(31);
+        var v=viagem(false);
+        var id=UUID.randomUUID();
+        var origem=origem(-8.05,94);
+        todosNoFluxoHttp=new CountDownLatch(1);
+        var threads=new AtomicReferenceArray<Thread>(4);
+        var admitidos=new ArrayList<Future<Resposta>>();
+        try (var pool=Executors.newFixedThreadPool(6)) {
+            var lider=pool.submit(()->chamar(v,v.uid(),0,1,2,origem,id));
+            try {
+                assertTrue(primeiroHttp.await(5,TimeUnit.SECONDS),"O líder deve estar travado no Mapbox");
+                long mensal=globalMensal();
+                for (int i=0;i<threads.length();i++) {
+                    int indice=i;
+                    admitidos.add(pool.submit(()->{
+                        threads.set(indice,Thread.currentThread());
+                        return chamar(v,v.uid(),0,1,2,origem,id);
+                    }));
+                }
+                aguardarSeguidores(threads);
+                var excedente=pool.submit(()->chamar(v,v.uid(),0,1,2,origem,id));
+                bloqueioSaturacao(respostaEm(excedente,1,"O quinto seguidor da chave deve receber EmCurso em menos de 1 s"));
+                assertFalse(lider.isDone(),"A recusa deve ocorrer enquanto o líder está travado");
+                assertAll(
+                    ()->assertEquals(1,requests.size()),
+                    ()->assertEquals(1,consultas(v)),
+                    ()->assertEquals(2,tokens(v)),
+                    ()->assertEquals(1,global()),
+                    ()->assertEquals(mensal,globalMensal()));
+            } finally {
+                todosNoFluxoHttp.countDown();
+            }
+            var resultado=lider.get(5,TimeUnit.SECONDS);
+            viaria(resultado);
+            for (var seguidor:admitidos) assertEquals(resultado,seguidor.get(5,TimeUnit.SECONDS));
+        }
+    }
+
+    @Test void decimoSetimoSeguidorRecebeEmCursoMesmoComChaveDisponivel() throws Exception {
+        var lideresProntos=new CountDownLatch(5);
+        var liberarLideres=new CountDownLatch(1);
+        var lideres=new ArrayList<Future<MapboxGateway.Resultado>>();
+        var admitidos=new ArrayList<Future<MapboxGateway.Resultado>>();
+        var threads=new AtomicReferenceArray<Thread>(16);
+        try (var pool=Executors.newFixedThreadPool(22)) {
+            try {
+                for (int i=0;i<5;i++) {
+                    var id=new UUID(1,i);
+                    lideres.add(pool.submit(()->cacheIsolado.singleFlight(1L,id,0,()->{
+                        lideresProntos.countDown();
+                        aguardar(liberarLideres);
+                        return rotaEmCache;
+                    })));
+                }
+                assertTrue(lideresProntos.await(5,TimeUnit.SECONDS),"Os líderes devem estar travados");
+                for (int i=0;i<threads.length();i++) {
+                    int indice=i;
+                    var id=new UUID(1,i/4);
+                    admitidos.add(pool.submit(()->{
+                        threads.set(indice,Thread.currentThread());
+                        return cacheIsolado.singleFlight(1L,id,0,()->fail("O seguidor não deve executar a tarefa"));
+                    }));
+                }
+                aguardarSeguidores(threads);
+                var excedente=pool.submit(()->cacheIsolado.singleFlight(1L,new UUID(1,4),0,
+                    ()->fail("O seguidor excedente não deve executar a tarefa")));
+                var resultado=resultadoEmUmSegundo(excedente);
+                assertAll(
+                    ()->assertEquals("LOCAL",resultado.estado()),
+                    ()->assertEquals("EmCurso",resultado.codigo()),
+                    ()->assertEquals(15,resultado.retryAfterSegundos()),
+                    ()->assertNull(resultado.consultasDirections()),
+                    ()->assertTrue(lideres.stream().noneMatch(Future::isDone)));
+            } finally {
+                liberarLideres.countDown();
+            }
+            for (var lider:lideres) assertSame(rotaEmCache,lider.get(5,TimeUnit.SECONDS));
+            for (var seguidor:admitidos) assertSame(rotaEmCache,seguidor.get(5,TimeUnit.SECONDS));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"INICIO","FIM","TENTATIVA","RAIO"})
+    void mesmoRequestIdComParametrosDiferentesNaoReutilizaResposta(String campo) throws Exception {
+        preparar(31);
+        ((Relogio)clock).agora=Instant.parse("2027-02-%02dT15:00:00Z".formatted(
+            1+List.of("INICIO","FIM","TENTATIVA","RAIO").indexOf(campo)));
+        var v=viagem(true);
+        var id=UUID.randomUUID();
+        var primeiraOrigem=origem(-8.05,94);
+        var primeira=chamar(v,v.uid(),0,1,"INICIO".equals(campo)?3:2,primeiraOrigem,id,MapboxGateway.Tentativa.RAIO);
+        viaria(primeira);
+        var segundaOrigem="RAIO".equals(campo)
+            ?new MapboxGatewayController.Origem(-8.05,-35.05,30.0,94.0,4.0,clock.instant()):primeiraOrigem;
+        int inicio="INICIO".equals(campo)?2:1;
+        int fim="INICIO".equals(campo)||"FIM".equals(campo)?3:2;
+        var tentativa="TENTATIVA".equals(campo)?MapboxGateway.Tentativa.PADRAO:MapboxGateway.Tentativa.RAIO;
+        var segunda=chamar(v,v.uid(),0,inicio,fim,segundaOrigem,id,tentativa);
+        viaria(segunda);
+        assertEquals(2,segunda.corpo().path("consultasDirections").asLong(),
+            "Mesmo requestId com "+campo+" diferente deve seguir o fluxo normal");
+        assertEquals(2,requests.size());
+        assertEquals(segunda,chamar(v,v.uid(),0,inicio,fim,segundaOrigem,id,tentativa));
+        assertEquals(2,requests.size(),"O replay com os mesmos campos deve reutilizar a resposta");
+    }
+
+    private static MapboxGateway.Resultado resultadoEmUmSegundo(Future<MapboxGateway.Resultado> pedido) throws Exception {
+        try {
+            return pedido.get(1,TimeUnit.SECONDS);
+        } catch (TimeoutException ex) {
+            return fail("O 17º seguidor deve receber EmCurso em menos de 1 s");
+        }
+    }
+
+    private static void aguardarSeguidores(AtomicReferenceArray<Thread> threads) throws InterruptedException {
+        var esperando=new CountDownLatch(threads.length());
+        boolean[] observados=new boolean[threads.length()];
+        long prazo=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while (esperando.getCount()>0&&System.nanoTime()<prazo) {
+            for (int i=0;i<threads.length();i++) {
+                var thread=threads.get(i);
+                if (observados[i]||thread==null) continue;
+                var pilha=Arrays.asList(thread.getStackTrace());
+                boolean noCache=pilha.stream().anyMatch(e->e.getClassName().equals(NavigationRouteCache.class.getName())
+                    &&e.getMethodName().equals("singleFlight"));
+                boolean noJoin=pilha.stream().anyMatch(e->e.getClassName().equals(CompletableFuture.class.getName())
+                    &&e.getMethodName().equals("join"));
+                if (noCache&&noJoin) {
+                    observados[i]=true;
+                    esperando.countDown();
+                }
+            }
+            if (esperando.getCount()>0) esperando.await(1,TimeUnit.MILLISECONDS);
+        }
+        assertEquals(0,esperando.getCount(),"Os seguidores admitidos devem aguardar o líder");
+    }
 }

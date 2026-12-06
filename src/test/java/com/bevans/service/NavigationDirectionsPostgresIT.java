@@ -64,6 +64,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private final AtomicBoolean timeout=new AtomicBoolean();
     private final CountDownLatch primeiroHttp=new CountDownLatch(1);
     private volatile CompletableFuture<Void> liberarHttp=CompletableFuture.completedFuture(null);
+    private volatile CountDownLatch todosNoFluxoHttp=new CountDownLatch(0);
     private MockMvc mvc;
     private record ViagemTeste(Long id,String uid,Cenario c){}
     private record Resposta(int status,String retry,String cacheControl,JsonNode corpo){
@@ -79,6 +80,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
             .thenAnswer(inv->{
                 HttpRequest req=inv.getArgument(0);
                 requests.add(req);primeiroHttp.countDown();
+                assertTrue(todosNoFluxoHttp.await(30,TimeUnit.SECONDS),"Todos os pedidos devem entrar no fluxo antes da resposta HTTP");
                 if(timeout.get())return CompletableFuture.<HttpResponse<String>>failedFuture(new HttpTimeoutException("timeout simulado"));
                 HttpResponse<String> resp=mock(HttpResponse.class);
                 int status=statusMapbox.get();
@@ -250,18 +252,69 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
 
     @Test void t08SingleFlightEIdempotencia()throws Exception{
         preparar(14);var v=viagem(false);UUID id=UUID.randomUUID();
+        int n=5;
+        var iniciou=new CountDownLatch(n);
+        var todosNoFluxo=new CountDownLatch(n);
+        todosNoFluxoHttp=todosNoFluxo;
         liberarHttp=new CompletableFuture<>();
-        try(var pool=Executors.newFixedThreadPool(2)){
+        assertEquals(0,requests.size(),"Cache e HTTP ainda frios");
+        assertEquals(0L,consultas(v));
+        var threads=new AtomicReferenceArray<Thread>(n);
+        List<Future<Resposta>> fs=new ArrayList<>();
+        try(var pool=Executors.newFixedThreadPool(n)){
             try{
-                var a=pool.submit(()->chamar(v,v.uid(),0,1,2,origem(-8.05,94),id));
+                for(int i=0;i<n;i++){
+                    final int indice=i;
+                    fs.add(pool.submit(()->{
+                        threads.set(indice,Thread.currentThread());
+                        iniciou.countDown();
+                        return chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+                    }));
+                }
                 assertTrue(primeiroHttp.await(10,TimeUnit.SECONDS));
-                var iniciou=new CountDownLatch(1);
-                var b=pool.submit(()->{iniciou.countDown();return chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);});
-                assertTrue(iniciou.await(10,TimeUnit.SECONDS));liberarHttp.complete(null);
-                var r1=a.get(30,TimeUnit.SECONDS);var r2=b.get(30,TimeUnit.SECONDS);
+                assertTrue(iniciou.await(10,TimeUnit.SECONDS));
+                // A entrada na tarefa não prova concorrência: a autorização ainda pode
+                // estar no PostgreSQL. Observe cada pedido já aguardando no fluxo real.
+                // O mock mantém todas as respostas HTTP bloqueadas até essa confirmação.
+                boolean[] observados=new boolean[n];
+                long limite=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+                while(todosNoFluxo.getCount()>0&&System.nanoTime()<limite){
+                    for(int i=0;i<n;i++){
+                        if(observados[i])continue;
+                        var pilha=Arrays.asList(threads.get(i).getStackTrace());
+                        boolean singleFlight=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(NavigationRouteCache.class.getName())&&e.getMethodName().equals("singleFlight"));
+                        boolean esperaCompartilhada=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(CompletableFuture.class.getName())&&e.getMethodName().equals("join"));
+                        boolean esperaHttp=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(MapboxGateway.class.getName())&&e.getMethodName().equals("enviar"))
+                            &&pilha.stream().anyMatch(e->e.getClassName().equals(CountDownLatch.class.getName())&&e.getMethodName().equals("await"));
+                        // Sem compartilhamento, pedidos excedentes podem terminar
+                        // degradados pelo bucket; as asserções abaixo também os rejeitam.
+                        if((singleFlight&&(esperaCompartilhada||esperaHttp))||fs.get(i).isDone()){
+                            observados[i]=true;
+                            todosNoFluxo.countDown();
+                        }
+                    }
+                    if(todosNoFluxo.getCount()>0)todosNoFluxo.await(1,TimeUnit.MILLISECONDS);
+                }
+                assertEquals(0L,todosNoFluxo.getCount(),"Todos os cinco pedidos devem alcançar o fluxo antes de liberar HTTP");
+                liberarHttp.complete(null);
+                var r1=fs.get(0).get(30,TimeUnit.SECONDS);var r2=fs.get(1).get(30,TimeUnit.SECONDS);
+                List<Resposta> resultados=new ArrayList<>();
+                resultados.add(r1);resultados.add(r2);
+                for(int i=2;i<n;i++)resultados.add(fs.get(i).get(30,TimeUnit.SECONDS));
+                assertEquals(1,requests.size(),"Single-flight: só uma chamada");
                 assertAll(()->viaria(r1),()->viaria(r2),()->assertEquals(1,requests.size(),"Single-flight: só uma chamada"),
                     ()->assertEquals(1L,consultas(v)));
-            }finally{liberarHttp.complete(null);}
+                for(var resultado:resultados){
+                    viaria(resultado);
+                    assertEquals(r1,resultado,"Todos os pedidos concorrentes devem receber a mesma resposta");
+                }
+            }finally{
+                while(todosNoFluxo.getCount()>0)todosNoFluxo.countDown();
+                liberarHttp.complete(null);
+            }
         }
         long g=global();var repetida=chamar(v,v.uid(),0,1,2,origem(-8.05,120),id);
         viaria(repetida);assertEquals(1,requests.size());assertEquals(g,global());assertEquals(1L,consultas(v));

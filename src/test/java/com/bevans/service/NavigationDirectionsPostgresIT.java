@@ -527,4 +527,65 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         return jdbc.queryForObject("SELECT COALESCE((SELECT elementos FROM consumo_matriz_viaria WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'),0)",
             Long.class,java.sql.Date.valueOf(LocalDate.now(clock).withDayOfMonth(1)));
     }
+
+    private final NavigationRouteCache cacheIsolado =
+        new NavigationRouteCache(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    private final MapboxGateway.Resultado rotaEmCache =
+        new MapboxGateway.Resultado("VIARIA", "Ok", 0, 1L, 15, null);
+
+    @Test void recusaNovoPedidoQuandoAtingeLimiteEmVoo() throws Exception {
+        var iniciados = new CountDownLatch(64);
+        var liberar = new CountDownLatch(1);
+        var pedidos = new ArrayList<Future<MapboxGateway.Resultado>>();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                for (int i = 0; i < 64; i++) {
+                    var id = new UUID(0, i);
+                    pedidos.add(pool.submit(() -> cacheIsolado.singleFlight(1L, id, 0, () -> {
+                        iniciados.countDown();
+                        aguardar(liberar);
+                        return rotaEmCache;
+                    })));
+                }
+                assertTrue(iniciados.await(5, TimeUnit.SECONDS), "As 64 entradas devem estar em voo");
+                var excesso = assertTimeout(Duration.ofMillis(500),
+                    () -> cacheIsolado.singleFlight(1L, new UUID(0, 64), 0, () -> rotaEmCache));
+                assertAll(
+                    () -> assertEquals("LOCAL", excesso.estado(), "O 65º pedido deve ser recusado"),
+                    () -> assertEquals("EmCurso", excesso.codigo()),
+                    () -> assertTrue(excesso.retryAfterSegundos() > 0));
+            } finally {
+                liberar.countDown();
+            }
+            for (var pedido : pedidos) {
+                assertSame(rotaEmCache, pedido.get(5, TimeUnit.SECONDS));
+            }
+        }
+        assertSame(rotaEmCache, cacheIsolado.singleFlight(1L, new UUID(0, 64), 0, () -> rotaEmCache));
+    }
+
+    @Test void cachePorRequestIdRemoveOPrimeiroInseridoAoUltrapassar500() {
+        var primeiro = new UUID(0, 0);
+        var segundo = new UUID(0, 1);
+        var maisNovo = new UUID(0, 500);
+        var recalculada = new MapboxGateway.Resultado("VIARIA", "Ok", 0, 2L, 15, null);
+        for (int i = 0; i < 500; i++) {
+            cacheIsolado.singleFlight(1L, new UUID(0, i), 0, () -> rotaEmCache);
+        }
+        assertSame(rotaEmCache, cacheIsolado.singleFlight(1L, primeiro, 0, () -> recalculada));
+        cacheIsolado.singleFlight(1L, maisNovo, 0, () -> rotaEmCache);
+        assertSame(rotaEmCache, cacheIsolado.singleFlight(1L, maisNovo, 0, () -> recalculada));
+        assertSame(rotaEmCache, cacheIsolado.singleFlight(1L, segundo, 0, () -> recalculada));
+        assertSame(recalculada, cacheIsolado.singleFlight(1L, primeiro, 0, () -> recalculada),
+            "A 501ª entrada deve expulsar a primeira, mesmo após leitura");
+    }
+
+    private static void aguardar(CountDownLatch liberar) {
+        try {
+            assertTrue(liberar.await(10, TimeUnit.SECONDS), "Os líderes devem ser liberados pelo teste");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            fail("Líder interrompido", ex);
+        }
+    }
 }

@@ -41,7 +41,7 @@ public class OrcamentoMatrizViaria {
         var agora=clock.instant();
         var limites=jdbc.queryForList("SELECT ate FROM mapbox_suspensao WHERE produto=?",java.sql.Timestamp.class,produto);
         return !limites.isEmpty()&&limites.getFirst().toInstant().isAfter(agora)
-            ? Math.max(1,java.time.Duration.between(agora,limites.getFirst().toInstant()).toSeconds()+1) : 0;
+            ? Math.max(1,(long)Math.ceil(java.time.Duration.between(agora,limites.getFirst().toInstant()).toNanos()/1_000_000_000.0)) : 0;
     }
     private void exigirDisponivel(String produto){
         long espera=segundosSuspensao(produto);
@@ -67,24 +67,66 @@ public class OrcamentoMatrizViaria {
         if(valores.isEmpty())throw new Indisponivel("Orcamento",0);
         reservarDia("DIRECTIONS",1,directionsDia);
     }
+    private void conferirDirectionsGlobal(){
+        exigirDisponivel("DIRECTIONS");
+        long mensal=jdbc.queryForObject("""
+            SELECT COALESCE((SELECT elementos FROM consumo_matriz_viaria
+                WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'),0)
+            """,Long.class,mes());
+        long diario=jdbc.queryForObject("""
+            SELECT COALESCE((SELECT quantidade FROM consumo_mapbox_diario
+                WHERE dia=? AND produto='DIRECTIONS'),0)
+            """,Long.class,dia());
+        if(mensal>=directionsMes||diario>=directionsDia)throw new Indisponivel("OrcamentoGlobal",60);
+    }
+
     /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
     @Transactional(propagation=Propagation.MANDATORY)
     public long reservarNavegacao(Long viagem){
-        var agora=java.sql.Timestamp.from(clock.instant());
+        conferirDirectionsGlobal();
+        var instante=clock.instant();
+        var agora=java.sql.Timestamp.from(instante);
         var valores=jdbc.queryForList("""
-            INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em) VALUES (?,1,?)
-            ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,proxima_consulta_em=EXCLUDED.proxima_consulta_em
-            WHERE n.proxima_consulta_em<=? RETURNING consultas
-            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),agora);
-        if(valores.isEmpty())throw new Indisponivel("EmCurso",15);
+            INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em,tokens,tokens_atualizados_em)
+                VALUES (?,1,?,2,?)
+            ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,
+                proxima_consulta_em=EXCLUDED.proxima_consulta_em,
+                tokens=LEAST(3,(ROUND(n.tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (EXCLUDED.tokens_atualizados_em-COALESCE(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)))))/12)-1,
+                tokens_atualizados_em=GREATEST(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)
+            WHERE LEAST(3,(ROUND(n.tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (EXCLUDED.tokens_atualizados_em-COALESCE(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)))))/12)>=1
+            RETURNING consultas
+            """,Long.class,viagem,java.sql.Timestamp.from(instante.plusSeconds(15)),agora);
+        if(valores.isEmpty()){
+            long espera=jdbc.queryForObject("""
+                SELECT GREATEST(1,CEIL(12-LEAST(36,ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))))::bigint
+                FROM mapbox_navegacao WHERE viagem_id=?
+                """,Long.class,agora,agora,viagem);
+            throw new Indisponivel("EmCurso",espera);
+        }
         try{reservarDirectionsGlobal();}
         catch(Indisponivel e){
-            // Cota global não encerra a capacidade de navegar nesta viagem.
-            // A transação inteira reverte, inclusive a reserva por viagem.
+            // A atualização dos tetos é condicional e atômica; se outra transação ganhou a corrida,
+            // a transação reverte também o token e o contador da viagem.
             if("Orcamento".equals(e.codigo()))throw new Indisponivel("OrcamentoGlobal",60);
             throw e;
         }
         return valores.getFirst();
+    }
+
+    /** Devolve somente crédito do bucket, nunca o contador de chamadas nem as cotas globais. */
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void devolverTokenNavegacao(Long viagem){
+        var agora=java.sql.Timestamp.from(clock.instant());
+        jdbc.update("""
+            UPDATE mapbox_navegacao SET
+                tokens=LEAST(3,(ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))/12+1),
+                tokens_atualizados_em=GREATEST(tokens_atualizados_em,CAST(? AS timestamptz))
+            WHERE viagem_id=?
+            """,agora,agora,agora,viagem);
     }
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void suspender(String produto,String retryAfter){

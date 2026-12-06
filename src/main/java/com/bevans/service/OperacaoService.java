@@ -449,35 +449,90 @@ public class OperacaoService {
     record ReservaMapbox(long revisao,long consultas,List<CoordenadaMapbox> pontos,double precisao,boolean origemGps){
         @Override public String toString(){return "ReservaMapbox[dados privados]";}
     }
-    // Validação e reserva em transação curta; nunca faz HTTP sob o lock.
-    @Transactional(timeout=5)
-    public ReservaMapbox reservarMapbox(Long ref,String uid,long revisao,int inicio,int fim,boolean habilitado){
-        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+    record PreparacaoMapbox(List<CoordenadaMapbox> pontos,double precisao,String origemUsada,
+            String motivoFallback,Integer heading){
+        @Override public String toString(){return "PreparacaoMapbox[dados privados]";}
+    }
+
+    private OperacaoViagem autorizarMapbox(Long ref,String uid,long revisao){
+        var o=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,ref)
+            .orElseThrow(()->new AccessDeniedException("Operação indisponível."));
+        dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
         var turma=o.viagem.getTurma();
         if(turma.isExcluido()||!turma.getMotorista().getId().equals(o.motorista.getId()))
             throw new AccessDeniedException("Operação indisponível.");
         if(!ativa(o)||revisao!=o.getOrdemRevisao())throw conflito("Viagem encerrada ou roteiro desatualizado.");
+        return o;
+    }
+    private Optional<PreparacaoMapbox> prepararMapboxAutorizado(OperacaoViagem o,Long ref,String uid,int inicio,int fim,
+            boolean habilitado,com.bevans.controller.MapboxGatewayController.Origem origem){
         if(!habilitado)throw new OrcamentoMatrizViaria.Indisponivel("Desativado",0);
         var pontos=lerRoteiro(o.getRoteiroEfetivo());
-        // O gateway calcula geometria, não confirma visitas. O cliente possui
-        // progresso local em rotas fixas; estados de passageiros não são um cursor.
-        // Autorizar somente índices do snapshot oficial vigente.
         if(inicio<1||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
             throw new OrcamentoMatrizViaria.Indisponivel("TrechoLocal",15);
         var fix=gpsViagem.consultar(ref,uid);
-        if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||
-            fix.precisao()==null||fix.precisao()>35)
-            throw new OrcamentoMatrizViaria.Indisponivel("SemGps",0);
+        String motivo=motivoOrigem(origem,fix);
+        double latitude,longitude,precisao;
+        Integer heading=null;
+        if(motivo==null){
+            latitude=origem.latitude();longitude=origem.longitude();precisao=origem.accuracy();
+            if(origem.heading()!=null&&Double.isFinite(origem.heading())&&origem.heading()>=0&&origem.heading()<360
+                &&origem.speed()!=null&&Double.isFinite(origem.speed())&&origem.speed()>=2.0)
+                heading=(int)Math.floor(origem.heading());
+        }else{
+            if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||
+                fix.precisao()==null||fix.precisao()>35)return Optional.empty();
+            latitude=fix.latitude();longitude=fix.longitude();precisao=fix.precisao();
+        }
         var coords=new ArrayList<CoordenadaMapbox>();
-        // Cada pedido do cliente representa um trajeto a partir da van.
-        boolean gps=true;
-        coords.add(new CoordenadaMapbox(fix.latitude(),fix.longitude()));
+        coords.add(new CoordenadaMapbox(latitude,longitude));
         for(int i=inicio;i<=fim;i++){
             var p=pontos.get(i);coords.add(new CoordenadaMapbox(p.latitude(),p.longitude()));
         }
+        return Optional.of(new PreparacaoMapbox(List.copyOf(coords),precisao,motivo==null?"CLIENTE":"TELEMETRIA",motivo,heading));
+    }
+    private String motivoOrigem(com.bevans.controller.MapboxGatewayController.Origem origem,PosicaoDTO fix){
+        if(origem==null||origem.observadoEm()==null)return "AUSENTE";
+        Instant agora=clock.instant();
+        if(origem.observadoEm().isBefore(agora.minusSeconds(15)))return "EXPIRADA";
+        if(origem.observadoEm().isAfter(agora.plusSeconds(5)))return "FUTURA";
+        if(origem.latitude()==null||origem.longitude()==null||!Double.isFinite(origem.latitude())||
+            !Double.isFinite(origem.longitude())||!TerritorioBrasil.contem(origem.latitude(),origem.longitude()))
+            return "FORA_TERRITORIO";
+        if(origem.accuracy()==null||!Double.isFinite(origem.accuracy())||origem.accuracy()<0||origem.accuracy()>55)
+            return "PRECISAO_BAIXA";
+        if(fix.latitude()!=null&&fix.longitude()!=null&&fix.observadoEm()!=null){
+            double segundos=Math.max(1,Math.abs(Duration.between(fix.observadoEm(),origem.observadoEm()).toNanos()/1_000_000_000.0));
+            if(distanciaMetros(fix.latitude(),fix.longitude(),origem.latitude(),origem.longitude())/segundos>50)
+                return "SALTO_IMPLAUSIVEL";
+        }
+        return null;
+    }
+
+    // A primeira transação autoriza e resolve origem, sem reservar cota nem manter lock durante HTTP.
+    @Transactional(timeout=5)
+    public Optional<PreparacaoMapbox> prepararMapbox(Long ref,String uid,long revisao,int inicio,int fim,boolean habilitado,
+            com.bevans.controller.MapboxGatewayController.Origem origem){
+        var o=autorizarMapbox(ref,uid,revisao);
+        return prepararMapboxAutorizado(o,ref,uid,inicio,fim,habilitado,origem);
+    }
+    private ReservaMapbox consumirMapbox(OperacaoViagem o,Long ref,long revisao,PreparacaoMapbox prep){
         long consultas=orcamentoMapbox.reservarNavegacao(ref);
         if(telemetria!=null)telemetria.registrarDirections(o.viagem,clock.instant(),consultas);
-        return new ReservaMapbox(revisao,consultas,List.copyOf(coords),fix.precisao(),gps);
+        return new ReservaMapbox(revisao,consultas,prep.pontos(),prep.precisao(),true);
+    }
+    // Revalida titular e revisão sob lock antes de qualquer contador persistido.
+    @Transactional(timeout=5)
+    public ReservaMapbox reservarMapboxPreparado(Long ref,String uid,long revisao,PreparacaoMapbox prep){
+        var o=autorizarMapbox(ref,uid,revisao);
+        return consumirMapbox(o,ref,revisao,prep);
+    }
+    @Transactional(timeout=5)
+    public ReservaMapbox reservarMapbox(Long ref,String uid,long revisao,int inicio,int fim,boolean habilitado){
+        var o=autorizarMapbox(ref,uid,revisao);
+        var prep=prepararMapboxAutorizado(o,ref,uid,inicio,fim,habilitado,null)
+            .orElseThrow(()->new OrcamentoMatrizViaria.Indisponivel("SemGps",0));
+        return consumirMapbox(o,ref,revisao,prep);
     }
     @Transactional(readOnly=true) public List<PontoColetaPrivadaDTO> roteiroViagem(Long ref,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);

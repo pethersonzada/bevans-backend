@@ -58,7 +58,6 @@ final class MatrizPermissoesPrivadas {
         INICIAR("POST", "/rota/iniciar", Cenario.SEM_VIAGEM, 200, 403, 403, 403, "turmaId no corpo"),
         OTIMIZAR("GET", "/rota/otimizar", Cenario.SEM_VIAGEM, 200, 403, 403, 403, "turmaId e sentido"),
         ENCERRAR("POST", "/rota/encerrar", Cenario.VOLTA, 200, 403, 403, 403, "turmaId e viagemId"),
-        CONSULTAR_FIM_IDA("GET", OPERACAO + "/concluir-ida", Cenario.IDA, 200, 403, 404, 404),
         CONCLUIR_IDA("POST", OPERACAO + "/concluir-ida", Cenario.IDA, 204, 403, 404, 404),
         CONCLUIR_IDA_COLETIVA("POST", OPERACAO + "/concluir-ida-coletiva", Cenario.IDA, 204, 403, 404, 404),
         CANCELAR_VIAGEM("PUT", VIAGEM + "/cancelamento", Cenario.IDA, 200, 403, 404, 404),

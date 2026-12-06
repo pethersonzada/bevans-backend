@@ -48,7 +48,6 @@ O teste de mapeamentos verifica a presença de cada GET, POST, PUT e DELETE dos 
 | POST /rota/iniciar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | GET /rota/otimizar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | POST /rota/encerrar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
-| GET /operacoes/VIAGEM/{viagem}/concluir-ida | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 404 |
 | POST /operacoes/VIAGEM/{viagem}/concluir-ida | 401 | 204 | 403 | 403 | 403 | 403 | 403 | 404 |
 | POST /operacoes/VIAGEM/{viagem}/concluir-ida-coletiva | 401 | 204 | 403 | 403 | 403 | 403 | 403 | 404 |
 | PUT /viagens/{viagem}/cancelamento | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 404 |
@@ -135,7 +134,6 @@ Comparação em fixtures de teste para a identidade de outro motorista. A distin
 | POST /rota/iniciar | 403 | 403 | Uniforme |
 | GET /rota/otimizar | 403 | 403 | Uniforme |
 | POST /rota/encerrar | 403 | 403 | Uniforme |
-| GET /operacoes/VIAGEM/{viagem}/concluir-ida | 404 | 403 | Baixa |
 | POST /operacoes/VIAGEM/{viagem}/concluir-ida | 404 | 403 | Baixa |
 | POST /operacoes/VIAGEM/{viagem}/concluir-ida-coletiva | 404 | 403 | Baixa |
 | PUT /viagens/{viagem}/cancelamento | 404 | 403 | Baixa |

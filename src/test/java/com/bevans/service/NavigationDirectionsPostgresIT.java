@@ -1,0 +1,402 @@
+package com.bevans.service;
+
+import com.bevans.controller.MapboxGatewayController;
+import com.bevans.dto.OrdemRoteiroDTO;
+import com.bevans.dto.PosicaoRequest;
+import com.bevans.exception.GlobalExceptionHandler;
+import com.bevans.security.AccessPolicy;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.http.*;
+import java.nio.file.*;
+import java.sql.DriverManager;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/** Exercita o endpoint e os serviços reais, com PostgreSQL descartável e apenas HTTP Mapbox simulado. */
+@Testcontainers
+class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
+    @Container static final PostgreSQLContainer<?> PG=new PostgreSQLContainer<>("postgres:16");
+    @DynamicPropertySource static void postgres(DynamicPropertyRegistry r)throws Exception{
+        String url=PG.getJdbcUrl();
+        try(var c=DriverManager.getConnection(url,PG.getUsername(),PG.getPassword())){
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("src/test/resources/sql/main-1a24bb3-schema.sql"));
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("scripts/sql/001_viagem_ativa_unica.sql"));
+            try(var scripts=Files.list(Path.of("docs/migrations"))){
+                for(var p:scripts.filter(x->x.toString().endsWith(".sql")).sorted().toList())
+                    ScriptUtils.executeSqlScript(c,new FileSystemResource(p));
+            }
+        }
+        r.add("spring.datasource.url",()->url);r.add("spring.datasource.username",PG::getUsername);
+        r.add("spring.datasource.password",PG::getPassword);r.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");
+        r.add("spring.jpa.database-platform",()->"org.hibernate.dialect.PostgreSQLDialect");
+        r.add("spring.jpa.hibernate.ddl-auto",()->"validate");
+    }
+
+    @Autowired OrcamentoMatrizViaria orcamento;
+    @Autowired AccessPolicy access;
+    @Autowired JdbcTemplate jdbc;
+    private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    private final Queue<HttpRequest> requests=new ConcurrentLinkedQueue<>();
+    private final AtomicInteger statusMapbox=new AtomicInteger(200);
+    private final AtomicBoolean timeout=new AtomicBoolean();
+    private final CountDownLatch primeiroHttp=new CountDownLatch(1);
+    private volatile CompletableFuture<Void> liberarHttp=CompletableFuture.completedFuture(null);
+    private volatile CountDownLatch todosNoFluxoHttp=new CountDownLatch(0);
+    private MockMvc mvc;
+    private record ViagemTeste(Long id,String uid,Cenario c){}
+    private record Resposta(int status,String retry,String cacheControl,JsonNode corpo){
+        String campo(String nome){return corpo.path(nome).asText(null);}
+        long espera(){return corpo.path("retryAfterSegundos").asLong(-1);}
+    }
+
+    @SuppressWarnings("unchecked")
+    private void preparar(int dia){
+        ((Relogio)clock).agora=Instant.parse("2027-01-%02dT15:00:00Z".formatted(dia));
+        var http=mock(HttpClient.class);
+        when(http.sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(inv->{
+                HttpRequest req=inv.getArgument(0);
+                requests.add(req);primeiroHttp.countDown();
+                assertTrue(todosNoFluxoHttp.await(30,TimeUnit.SECONDS),"Todos os pedidos devem entrar no fluxo antes da resposta HTTP");
+                if(timeout.get())return CompletableFuture.<HttpResponse<String>>failedFuture(new HttpTimeoutException("timeout simulado"));
+                HttpResponse<String> resp=mock(HttpResponse.class);
+                int status=statusMapbox.get();
+                when(resp.statusCode()).thenReturn(status);
+                when(resp.headers()).thenReturn(HttpHeaders.of(Map.of(),(a,b)->true));
+                String path=req.uri().getPath();
+                int n=path.substring(path.lastIndexOf('/')+1).split(";").length;
+                var body=json.createObjectNode();body.put("code",status==200?"Ok":"InvalidInput");
+                var rota=body.putArray("routes").addObject();
+                rota.putObject("geometry").putArray("coordinates").addArray().add(-35.0).add(-8.0);
+                ((com.fasterxml.jackson.databind.node.ArrayNode)rota.path("geometry").path("coordinates")).addArray().add(-35.1).add(-8.1);
+                var legs=rota.putArray("legs");var pontos=body.putArray("waypoints");
+                for(int i=0;i<n;i++){
+                    pontos.addObject().putArray("location").add(-35.0).add(-8.0);
+                    if(i>0)legs.addObject().put("duration",10);
+                }
+                when(resp.body()).thenReturn(body.toString());
+                return liberarHttp.thenApply(ignored->resp);
+            });
+        var gateway=new MapboxGateway(service,orcamento,true,"token-sintetico",http,clock);
+        mvc=MockMvcBuilders.standaloneSetup(new MapboxGatewayController(gateway,access))
+            .setControllerAdvice(new GlobalExceptionHandler())
+            .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
+    }
+    private void avancar(long segundos){((Relogio)clock).agora=clock.instant().plusSeconds(segundos);}
+    private ViagemTeste viagem(boolean extra){
+        var c=cenario();if(extra)passageiroAdicional(c,-8.17);
+        var id=iniciar(c,"IDA");String uid=c.dono().getFirebaseUid();
+        gpsViagem.enviar(id,uid,new PosicaoRequest("fix-inicial",-8.05,-35.05,clock.instant(),5.0,0.0));
+        return new ViagemTeste(id,uid,c);
+    }
+    private MapboxGatewayController.Origem origem(double lat,double heading){
+        return new MapboxGatewayController.Origem(lat,-35.05,5.0,heading,4.0,clock.instant());
+    }
+    private Resposta chamar(ViagemTeste v,String uid,long revisao,int inicio,int fim,MapboxGatewayController.Origem origem,UUID requestId)throws Exception{
+        var ctx=SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(uid,null,List.of()));
+        SecurityContextHolder.setContext(ctx);
+        try{
+            var p=json.createObjectNode().put("revisao",revisao).put("inicio",inicio).put("fim",fim).put("tentativa","PADRAO");
+            if(origem!=null)p.set("origem",json.valueToTree(origem));
+            if(requestId!=null)p.put("requestId",requestId.toString());
+            var r=mvc.perform(post("/viagens/{id}/directions",v.id()).contentType("application/json").content(p.toString())).andReturn().getResponse();
+            return new Resposta(r.getStatus(),r.getHeader("Retry-After"),r.getHeader("Cache-Control"),json.readTree(r.getContentAsString()));
+        }finally{SecurityContextHolder.clearContext();}
+    }
+    private Resposta chamar(ViagemTeste v,double heading)throws Exception{
+        return chamar(v,v.uid(),0,1,2,origem(-8.05,heading),UUID.randomUUID());
+    }
+    private long consultas(ViagemTeste v){
+        return jdbc.queryForObject("SELECT COALESCE((SELECT consultas FROM mapbox_navegacao WHERE viagem_id=?),0)",Long.class,v.id());
+    }
+    private long global(){
+        return jdbc.queryForObject("SELECT COALESCE((SELECT quantidade FROM consumo_mapbox_diario WHERE dia=? AND produto='DIRECTIONS'),0)",Long.class,java.sql.Date.valueOf(LocalDate.now(clock)));
+    }
+    private void viaria(Resposta r){assertEquals(200,r.status());assertEquals("VIARIA",r.campo("estado"),"Rota viária esperada");}
+    private void bloqueada(Resposta r){
+        assertEquals(200,r.status(),"Preservar contrato HTTP LOCAL");
+        assertEquals("LOCAL",r.campo("estado"));assertEquals("EmCurso",r.campo("codigo"));
+        assertEquals(12L,r.espera(),"Retry-After deve refletir reposição, não cooldown de 15s");
+        assertEquals("12",r.retry());
+    }
+
+    @Test void t01OrigemClienteEBearingsSemSobrescreverTelemetria()throws Exception{
+        preparar(1);var v=viagem(false);avancar(20);
+        var r=chamar(v,v.uid(),0,1,2,origem(-8.0501,94),UUID.randomUUID());
+        viaria(r);assertEquals(1,requests.size());
+        var url=requests.element().uri();
+        assertAll(
+            ()->assertTrue(url.getPath().contains("/-35.05,-8.0501;"),"Origem da chamada deve ser a amostra do cliente"),
+            ()->assertTrue(url.getQuery().contains("bearings=94,45;;"),"Bearings deve preencher somente a primeira coordenada"),
+            ()->assertEquals("CLIENTE",r.campo("origemUsada")),
+            ()->assertEquals("MAPBOX",r.campo("fonte")),
+            ()->assertNull(r.campo("motivoFallback")),
+            ()->assertTrue(gpsViagem.consultar(v.id(),v.uid()).latitude()==-8.05,"Telemetria oficial deve permanecer intacta"));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"EXPIRADA","FUTURA","FORA_TERRITORIO","PRECISAO_BAIXA","PRECISAO_NULA","SALTO_IMPLAUSIVEL","AUSENTE"})
+    void t02FallbackOrigemInvalida(String motivo)throws Exception{
+        int dia=2+List.of("EXPIRADA","FUTURA","FORA_TERRITORIO","PRECISAO_BAIXA","PRECISAO_NULA","SALTO_IMPLAUSIVEL","AUSENTE").indexOf(motivo);
+        preparar(dia);var v=viagem(false);
+        var agora=clock.instant();
+        var o=switch(motivo){
+            case "EXPIRADA"->new MapboxGatewayController.Origem(-8.05,-35.05,5.0,94.0,4.0,agora.minusSeconds(16));
+            case "FUTURA"->new MapboxGatewayController.Origem(-8.05,-35.05,5.0,94.0,4.0,agora.plusSeconds(6));
+            case "FORA_TERRITORIO"->new MapboxGatewayController.Origem(40.0,-74.0,5.0,94.0,4.0,agora);
+            case "PRECISAO_BAIXA"->new MapboxGatewayController.Origem(-8.05,-35.05,56.0,94.0,4.0,agora);
+            case "PRECISAO_NULA"->new MapboxGatewayController.Origem(-8.05,-35.05,null,94.0,4.0,agora);
+            case "SALTO_IMPLAUSIVEL"->new MapboxGatewayController.Origem(-8.08,-35.05,5.0,94.0,4.0,agora);
+            default->null;
+        };
+        var r=chamar(v,v.uid(),0,1,2,o,UUID.randomUUID());viaria(r);
+        assertEquals(1,requests.size());
+        assertAll(()->assertEquals("TELEMETRIA",r.campo("origemUsada")),
+            ()->assertEquals("PRECISAO_NULA".equals(motivo)?"PRECISAO_BAIXA":motivo,r.campo("motivoFallback")),
+            ()->assertTrue(requests.element().uri().getPath().contains("/-35.05,-8.05;"),"Fallback deve usar GPS oficial"),
+            ()->assertFalse(requests.element().uri().getQuery().contains("bearings="),"Rumo inválido não deve ser usado"));
+    }
+
+    @Test void t03PayloadLegado()throws Exception{
+        preparar(9);var v=viagem(false);
+        var r=chamar(v,v.uid(),0,1,2,null,null);viaria(r);
+        assertEquals("Ok",r.campo("codigo"));assertEquals(0L,r.corpo().path("revisao").asLong());
+        assertEquals(1L,r.corpo().path("consultasDirections").asLong());
+        assertEquals("Ok",r.corpo().path("dados").path("code").asText());
+        assertEquals("no-store",r.cacheControl());assertEquals(1,requests.size());
+        assertTrue(requests.element().uri().getPath().contains("/-35.05,-8.05;"),"Contrato legado usa GPS oficial");
+        assertFalse(requests.element().uri().getQuery().contains("bearings="));
+        if(r.espera()>0)assertEquals(Long.toString(r.espera()),r.retry());
+    }
+
+    @Test void t04RajadaEReposicaoExata()throws Exception{
+        preparar(10);var v=viagem(false);
+        var a=chamar(v,0);var b=chamar(v,40);var c=chamar(v,80);var d=chamar(v,120);
+        assertAll(()->viaria(a),()->viaria(b),()->viaria(c),()->bloqueada(d),
+            ()->assertEquals(3,requests.size(),"Três requisições distintas chegam ao Mapbox"));
+        avancar(12);viaria(chamar(v,120));assertEquals(4,requests.size());
+    }
+
+    @Test void t05ConcorrenciaDezThreadsVinteRodadas()throws Exception{
+        preparar(11);
+        try(var pool=Executors.newFixedThreadPool(10)){
+            for(int rodada=0;rodada<20;rodada++){
+                var v=viagem(false);int antes=requests.size();Instant congelado=clock.instant();
+                var ready=new CountDownLatch(10);var go=new CountDownLatch(1);
+                List<Future<Resposta>> fs=new ArrayList<>();
+                for(int i=0;i<10;i++){final double heading=i*30;
+                    fs.add(pool.submit(()->{ready.countDown();if(!go.await(10,TimeUnit.SECONDS))throw new AssertionError("Barreira");
+                        return chamar(v,heading);}));
+                }
+                assertTrue(ready.await(10,TimeUnit.SECONDS));go.countDown();
+                int ok=0,negadas=0;
+                for(var f:fs){var r=f.get(30,TimeUnit.SECONDS);if("VIARIA".equals(r.campo("estado")))ok++;
+                    else if("EmCurso".equals(r.campo("codigo")))negadas++;}
+                assertEquals(congelado,clock.instant(),"Clock congelado durante a concorrência");
+                assertEquals(3,ok,"Exatamente três autorizações concorrentes na rodada "+rodada);
+                assertEquals(7,negadas,"Exatamente sete bloqueios na rodada "+rodada);
+                assertEquals(3,requests.size()-antes);assertEquals(3,consultas(v));
+            }
+        }
+        assertEquals(60L,global());
+    }
+
+    @Test void t06CacheEspacialNaoConsome()throws Exception{
+        preparar(12);var v=viagem(false);
+        viaria(chamar(v,94));long g=global();
+        var r=chamar(v,v.uid(),0,1,2,origem(-8.05001,98),UUID.randomUUID());
+        assertAll(()->viaria(r),()->assertEquals("CACHE",r.campo("fonte")),
+            ()->assertEquals(1,requests.size()),()->assertEquals(1L,consultas(v)),()->assertEquals(g,global()));
+    }
+
+    @Test void t07IsolamentoViagemTrechoRevisao()throws Exception{
+        preparar(13);var a=viagem(true);var b=viagem(true);
+        var r1=chamar(a,94);var r2=chamar(b,94);
+        var r3=chamar(a,a.uid(),0,1,3,origem(-8.05,94),UUID.randomUUID());
+        assertAll(()->viaria(r1),()->viaria(r2),()->viaria(r3),
+            ()->assertEquals("MAPBOX",r2.campo("fonte"),"Não reutilizar cache de outra viagem"),
+            ()->assertEquals("MAPBOX",r3.campo("fonte"),"Outro trecho exige nova rota"));
+        var ordem=service.ordemAtiva(a.id(),a.uid());
+        var snap=service.snapshotViagem(a.id(),a.uid());
+        var chaves=new ArrayList<>(SequenciaOperacional.chaves(snap.roteiro()));
+        Collections.swap(chaves,1,2);
+        service.salvarOrdemAtiva(a.id(),a.uid(),new OrdemRoteiroDTO.Pedido(ordem.versao(),chaves,"SALVAR"));
+        long revisao=service.snapshotViagem(a.id(),a.uid()).painel().ordemRevisao();
+        assertTrue(revisao>0);
+        var r4=chamar(a,a.uid(),revisao,1,2,origem(-8.05,94),UUID.randomUUID());
+        viaria(r4);assertEquals("MAPBOX",r4.campo("fonte"));assertEquals(4,requests.size());
+    }
+
+    @Test void t08SingleFlightEIdempotencia()throws Exception{
+        preparar(14);var v=viagem(false);UUID id=UUID.randomUUID();
+        int n=5;
+        var iniciou=new CountDownLatch(n);
+        var todosNoFluxo=new CountDownLatch(n);
+        todosNoFluxoHttp=todosNoFluxo;
+        liberarHttp=new CompletableFuture<>();
+        assertEquals(0,requests.size(),"Cache e HTTP ainda frios");
+        assertEquals(0L,consultas(v));
+        var threads=new AtomicReferenceArray<Thread>(n);
+        List<Future<Resposta>> fs=new ArrayList<>();
+        try(var pool=Executors.newFixedThreadPool(n)){
+            try{
+                for(int i=0;i<n;i++){
+                    final int indice=i;
+                    fs.add(pool.submit(()->{
+                        threads.set(indice,Thread.currentThread());
+                        iniciou.countDown();
+                        return chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+                    }));
+                }
+                assertTrue(primeiroHttp.await(10,TimeUnit.SECONDS));
+                assertTrue(iniciou.await(10,TimeUnit.SECONDS));
+                // A entrada na tarefa não prova concorrência: a autorização ainda pode
+                // estar no PostgreSQL. Observe cada pedido já aguardando no fluxo real.
+                // O mock mantém todas as respostas HTTP bloqueadas até essa confirmação.
+                boolean[] observados=new boolean[n];
+                long limite=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+                while(todosNoFluxo.getCount()>0&&System.nanoTime()<limite){
+                    for(int i=0;i<n;i++){
+                        if(observados[i])continue;
+                        var pilha=Arrays.asList(threads.get(i).getStackTrace());
+                        boolean singleFlight=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(NavigationRouteCache.class.getName())&&e.getMethodName().equals("singleFlight"));
+                        boolean esperaCompartilhada=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(CompletableFuture.class.getName())&&e.getMethodName().equals("join"));
+                        boolean esperaHttp=pilha.stream().anyMatch(e->
+                            e.getClassName().equals(MapboxGateway.class.getName())&&e.getMethodName().equals("enviar"))
+                            &&pilha.stream().anyMatch(e->e.getClassName().equals(CountDownLatch.class.getName())&&e.getMethodName().equals("await"));
+                        // Sem compartilhamento, pedidos excedentes podem terminar
+                        // degradados pelo bucket; as asserções abaixo também os rejeitam.
+                        if((singleFlight&&(esperaCompartilhada||esperaHttp))||fs.get(i).isDone()){
+                            observados[i]=true;
+                            todosNoFluxo.countDown();
+                        }
+                    }
+                    if(todosNoFluxo.getCount()>0)todosNoFluxo.await(1,TimeUnit.MILLISECONDS);
+                }
+                assertEquals(0L,todosNoFluxo.getCount(),"Todos os cinco pedidos devem alcançar o fluxo antes de liberar HTTP");
+                liberarHttp.complete(null);
+                var r1=fs.get(0).get(30,TimeUnit.SECONDS);var r2=fs.get(1).get(30,TimeUnit.SECONDS);
+                List<Resposta> resultados=new ArrayList<>();
+                resultados.add(r1);resultados.add(r2);
+                for(int i=2;i<n;i++)resultados.add(fs.get(i).get(30,TimeUnit.SECONDS));
+                assertEquals(1,requests.size(),"Single-flight: só uma chamada");
+                assertAll(()->viaria(r1),()->viaria(r2),()->assertEquals(1,requests.size(),"Single-flight: só uma chamada"),
+                    ()->assertEquals(1L,consultas(v)));
+                for(var resultado:resultados){
+                    viaria(resultado);
+                    assertEquals(r1,resultado,"Todos os pedidos concorrentes devem receber a mesma resposta");
+                }
+            }finally{
+                while(todosNoFluxo.getCount()>0)todosNoFluxo.countDown();
+                liberarHttp.complete(null);
+            }
+        }
+        long g=global();var repetida=chamar(v,v.uid(),0,1,2,origem(-8.05,120),id);
+        viaria(repetida);assertEquals(1,requests.size());assertEquals(g,global());assertEquals(1L,consultas(v));
+    }
+
+    @Test void t08FalhaNaoPrendeRequestId()throws Exception{
+        preparar(15);var v=viagem(false);UUID id=UUID.randomUUID();
+        statusMapbox.set(503);
+        assertEquals("Servidor",chamar(v,v.uid(),0,1,2,origem(-8.05,94),id).campo("codigo"));
+        statusMapbox.set(200);
+        var retry=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+        viaria(retry);assertEquals(2,requests.size(),"Falha não pode prender o requestId nem entrar no cache");
+    }
+
+    @Test void t09IdorComCacheQuente()throws Exception{
+        preparar(16);var v=viagem(false);UUID id=UUID.randomUUID();
+        viaria(chamar(v,v.uid(),0,1,2,origem(-8.05,94),id));long g=global();
+        String intruso=usuario("MOTORISTA").getFirebaseUid();
+        var r=chamar(v,intruso,0,1,2,origem(-8.05,94),id);
+        assertEquals(403,r.status());assertFalse(r.corpo().has("dados"));
+        assertEquals(1,requests.size());assertEquals(g,global());assertEquals(1L,consultas(v));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"DIA","MES"})
+    void t10TetoGlobalNaoQueimaToken(String teto)throws Exception{
+        preparar("DIA".equals(teto)?17:18);var v=viagem(false);
+        var dia=java.sql.Date.valueOf(LocalDate.now(clock));var mes=java.sql.Date.valueOf(LocalDate.now(clock).withDayOfMonth(1));
+        long totalAnterior=jdbc.queryForObject("SELECT COALESCE((SELECT elementos FROM consumo_matriz_viaria WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'),0)",Long.class,mes);
+        if("DIA".equals(teto))jdbc.update("INSERT INTO consumo_mapbox_diario(dia,produto,quantidade) VALUES (?,'DIRECTIONS',600) ON CONFLICT(dia,produto) DO UPDATE SET quantidade=600",dia);
+        else jdbc.update("INSERT INTO consumo_matriz_viaria(mes,modalidade,elementos) VALUES (?,'DIRECTIONS_TOTAL',18000) ON CONFLICT(mes,modalidade) DO UPDATE SET elementos=18000",mes);
+        try{
+            var r=chamar(v,0);assertEquals("OrcamentoGlobal",r.campo("codigo"));
+            assertEquals(0,requests.size());assertEquals(0L,consultas(v));
+        }finally{
+            jdbc.update("DELETE FROM consumo_mapbox_diario WHERE dia=? AND produto='DIRECTIONS'",dia);
+            jdbc.update("UPDATE consumo_matriz_viaria SET elementos=? WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'",totalAnterior,mes);
+        }
+        var a=chamar(v,0);var b=chamar(v,40);var c=chamar(v,80);
+        assertAll(()->viaria(a),()->viaria(b),()->viaria(c),()->assertEquals(3,requests.size(),"O teto global não consumiu os tokens"));
+    }
+
+    @Test void t11MigrationIdempotente()throws Exception{
+        var p=Path.of("docs/migrations/037-token-bucket-navegacao.sql");
+        assertTrue(Files.isRegularFile(p),"Migration 037-token-bucket-navegacao.sql deve existir");
+        try(var c=DriverManager.getConnection(PG.getJdbcUrl(),PG.getUsername(),PG.getPassword())){
+            assertDoesNotThrow(()->ScriptUtils.executeSqlScript(c,new FileSystemResource(p)));
+            assertDoesNotThrow(()->ScriptUtils.executeSqlScript(c,new FileSystemResource(p)),"Segunda aplicação deve ser idempotente");
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"TIMEOUT","5XX","4XX"})
+    void t12DevolucaoTokenSomenteTimeoutE5xx(String falha)throws Exception{
+        preparar(19+List.of("TIMEOUT","5XX","4XX").indexOf(falha));var v=viagem(false);
+        timeout.set("TIMEOUT".equals(falha));statusMapbox.set("4XX".equals(falha)?400:503);
+        var erro=chamar(v,0);assertEquals("LOCAL",erro.campo("estado"));
+        timeout.set(false);statusMapbox.set(200);
+        var a=chamar(v,40);var b=chamar(v,80);var c=chamar(v,120);
+        assertAll(()->viaria(a),()->viaria(b),()->{if("4XX".equals(falha))bloqueada(c);else viaria(c);},
+            ()->assertEquals("4XX".equals(falha)?3:4,requests.size()),
+            ()->assertEquals((long)requests.size(),global(),"Cota global contabiliza todas as chamadas externas"));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"SEM_HEADING","HEADING_360","LENTO"})
+    void t13BearingsOmitidoSemRumoConfiavel(String caso)throws Exception{
+        preparar(22+List.of("SEM_HEADING","HEADING_360","LENTO").indexOf(caso));var v=viagem(false);
+        Double rumo="SEM_HEADING".equals(caso)?null:Double.valueOf("HEADING_360".equals(caso)?360.0:94.0);
+        var o=new MapboxGatewayController.Origem(-8.05,-35.05,5.0,rumo,"LENTO".equals(caso)?1.99:4.0,clock.instant());
+        var r=chamar(v,v.uid(),0,1,2,o,UUID.randomUUID());viaria(r);
+        assertAll(()->assertEquals("CLIENTE",r.campo("origemUsada")),
+            ()->assertFalse(requests.element().uri().getQuery().contains("bearings="),"Sem rumo confiável, omitir bearings"));
+    }
+
+    @Test void payloadInvalidoDoTitularNaoAlteraEstadoDaNavegacao()throws Exception{
+        preparar(25);var v=viagem(false);UUID id=UUID.randomUUID();
+        var invalid=chamar(v,v.uid(),-1,0,2,origem(-8.05,94),id);
+        assertEquals(400,invalid.status());
+        assertEquals(0,requests.size());assertEquals(0L,consultas(v));assertEquals(0L,global());
+        assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM mapbox_navegacao WHERE viagem_id=?",Long.class,v.id()));
+        var valido=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+        viaria(valido);assertEquals("MAPBOX",valido.campo("fonte"));assertEquals(1,requests.size());
+        var segundoInvalido=chamar(v,v.uid(),-1,0,2,origem(-8.05,94),id);
+        assertEquals(400,segundoInvalido.status());
+        assertEquals(1,requests.size());assertEquals(1L,consultas(v));assertEquals(1L,global());
+    }
+}

@@ -63,6 +63,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private final AtomicInteger statusMapbox=new AtomicInteger(200);
     private final AtomicBoolean timeout=new AtomicBoolean();
     private final CountDownLatch primeiroHttp=new CountDownLatch(1);
+    private volatile CountDownLatch entradasHttp=new CountDownLatch(0);
     private volatile CompletableFuture<Void> liberarHttp=CompletableFuture.completedFuture(null);
     private volatile CountDownLatch todosNoFluxoHttp=new CountDownLatch(0);
     private MockMvc mvc;
@@ -79,7 +80,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         when(http.sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
             .thenAnswer(inv->{
                 HttpRequest req=inv.getArgument(0);
-                requests.add(req);primeiroHttp.countDown();
+                requests.add(req);primeiroHttp.countDown();entradasHttp.countDown();
                 assertTrue(todosNoFluxoHttp.await(30,TimeUnit.SECONDS),"Todos os pedidos devem entrar no fluxo antes da resposta HTTP");
                 if(timeout.get())return CompletableFuture.<HttpResponse<String>>failedFuture(new HttpTimeoutException("timeout simulado"));
                 HttpResponse<String> resp=mock(HttpResponse.class);
@@ -116,11 +117,15 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         return new MapboxGatewayController.Origem(lat,-35.05,5.0,heading,4.0,clock.instant());
     }
     private Resposta chamar(ViagemTeste v,String uid,long revisao,int inicio,int fim,MapboxGatewayController.Origem origem,UUID requestId)throws Exception{
+        return chamar(v,uid,revisao,inicio,fim,origem,requestId,MapboxGateway.Tentativa.PADRAO);
+    }
+    private Resposta chamar(ViagemTeste v,String uid,long revisao,int inicio,int fim,MapboxGatewayController.Origem origem,UUID requestId,
+            MapboxGateway.Tentativa tentativa)throws Exception{
         var ctx=SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(new UsernamePasswordAuthenticationToken(uid,null,List.of()));
         SecurityContextHolder.setContext(ctx);
         try{
-            var p=json.createObjectNode().put("revisao",revisao).put("inicio",inicio).put("fim",fim).put("tentativa","PADRAO");
+            var p=json.createObjectNode().put("revisao",revisao).put("inicio",inicio).put("fim",fim).put("tentativa",tentativa.name());
             if(origem!=null)p.set("origem",json.valueToTree(origem));
             if(requestId!=null)p.put("requestId",requestId.toString());
             var r=mvc.perform(post("/viagens/{id}/directions",v.id()).contentType("application/json").content(p.toString())).andReturn().getResponse();
@@ -398,5 +403,128 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         var segundoInvalido=chamar(v,v.uid(),-1,0,2,origem(-8.05,94),id);
         assertEquals(400,segundoInvalido.status());
         assertEquals(1,requests.size());assertEquals(1L,consultas(v));assertEquals(1L,global());
+    }
+
+    @Test void quintaConsultaRespondeEmMenosDeUmSegundoSemReservarCota() throws Exception {
+        preparar(26);
+        var a=viagem(false);
+        var b=viagem(false);
+        entradasHttp=new CountDownLatch(4);
+        todosNoFluxoHttp=new CountDownLatch(1);
+        var viagens=List.of(a,a,b,b);
+        var emExecucao=new ArrayList<Future<Resposta>>();
+        try (var pool=Executors.newFixedThreadPool(5)) {
+            try {
+                for (int i=0;i<viagens.size();i++) {
+                    var v=viagens.get(i);
+                    double heading=i*40;
+                    emExecucao.add(pool.submit(()->chamar(v,heading)));
+                }
+                assertTrue(entradasHttp.await(10,TimeUnit.SECONDS),"As quatro vagas devem estar ocupadas");
+                long mensal=globalMensal();
+                long inicio=System.nanoTime();
+                var quinta=pool.submit(()->chamar(a,160));
+                assertAll(
+                    ()->{
+                        bloqueioSaturacao(respostaEm(quinta,1,"A quinta consulta deve responder em menos de 1 s"));
+                        assertTrue(System.nanoTime()-inicio<TimeUnit.SECONDS.toNanos(1));
+                    },
+                    ()->assertEquals(2,consultas(a),"A consulta recusada não pode incrementar a viagem"),
+                    ()->assertEquals(1,tokens(a),"A consulta recusada não pode gastar o último token"),
+                    ()->assertEquals(4,global(),"A consulta recusada não pode gastar cota diária"),
+                    ()->assertEquals(mensal,globalMensal(),"A consulta recusada não pode gastar cota mensal"),
+                    ()->assertEquals(4,requests.size()));
+            } finally {
+                todosNoFluxoHttp.countDown();
+            }
+            for (var pedido:emExecucao) viaria(pedido.get(10,TimeUnit.SECONDS));
+        }
+    }
+
+    @Test void seguidorRespondeNoPrazoEnquantoLiderAindaEstaTravado() throws Exception {
+        preparar(27);
+        var v=viagem(false);
+        var id=UUID.randomUUID();
+        todosNoFluxoHttp=new CountDownLatch(1);
+        var posicao=origem(-8.05,94);
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var lider=pool.submit(()->chamar(v,v.uid(),0,1,2,posicao,id));
+            try {
+                assertTrue(primeiroHttp.await(10,TimeUnit.SECONDS),"O líder deve chegar ao Mapbox");
+                long mensal=globalMensal();
+                var seguidor=pool.submit(()->chamar(v,v.uid(),0,1,2,posicao,id));
+                bloqueioSaturacao(respostaEm(seguidor,10,"O seguidor deve retornar EmCurso enquanto o líder continua bloqueado"));
+                assertFalse(lider.isDone(),"O prazo do seguidor não cancela o líder");
+                assertAll(
+                    ()->assertEquals(1,requests.size()),
+                    ()->assertEquals(1,consultas(v)),
+                    ()->assertEquals(2,tokens(v)),
+                    ()->assertEquals(1,global()),
+                    ()->assertEquals(mensal,globalMensal()));
+            } finally {
+                todosNoFluxoHttp.countDown();
+            }
+            viaria(lider.get(10,TimeUnit.SECONDS));
+        }
+        viaria(chamar(v,v.uid(),0,1,2,posicao,id));
+        assertEquals(1,requests.size(),"O resultado do líder permanece reutilizável");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"RAIO","PADRAO"})
+    void tentativaDiferenteConsultaMapboxMesmoComCacheQuente(String primeira) throws Exception {
+        preparar("RAIO".equals(primeira)?28:29);
+        var v=viagem(false);
+        var tentativa=MapboxGateway.Tentativa.valueOf(primeira);
+        var outra=tentativa==MapboxGateway.Tentativa.RAIO?MapboxGateway.Tentativa.PADRAO:MapboxGateway.Tentativa.RAIO;
+        var posicao=origem(-8.05,94);
+        var r1=chamar(v,v.uid(),0,1,2,posicao,UUID.randomUUID(),tentativa);
+        var r2=chamar(v,v.uid(),0,1,2,posicao,UUID.randomUUID(),outra);
+        viaria(r1);viaria(r2);
+        assertEquals("MAPBOX",r2.campo("fonte"),"Outra tentativa exige outra consulta");
+        assertEquals(2,requests.size());
+        assertEquals("RAIO".equals(primeira),requests.remove().uri().getQuery().contains("radiuses="));
+        assertEquals("PADRAO".equals(primeira),requests.element().uri().getQuery().contains("radiuses="));
+    }
+
+    @Test void raioEfetivoDiferenteConsultaMapboxMesmoComCacheQuente() throws Exception {
+        preparar(30);
+        var v=viagem(false);
+        var maisPrecisa=origem(-8.05,94);
+        var menosPrecisa=new MapboxGatewayController.Origem(-8.05,-35.05,30.0,94.0,4.0,clock.instant());
+        var tentativa=MapboxGateway.Tentativa.RAIO;
+        viaria(chamar(v,v.uid(),0,1,2,maisPrecisa,UUID.randomUUID(),tentativa));
+        var r=chamar(v,v.uid(),0,1,2,menosPrecisa,UUID.randomUUID(),tentativa);
+        viaria(r);
+        assertEquals("MAPBOX",r.campo("fonte"),"Outro raio efetivo exige outra consulta");
+        assertEquals(2,requests.size());
+        assertTrue(requests.remove().uri().getQuery().contains("radiuses=25;"));
+        assertTrue(requests.element().uri().getQuery().contains("radiuses=66;"));
+    }
+
+    private Resposta respostaEm(Future<Resposta> futuro,long segundos,String mensagem) throws Exception {
+        try {
+            return futuro.get(segundos,TimeUnit.SECONDS);
+        } catch (TimeoutException ex) {
+            return fail(mensagem);
+        }
+    }
+
+    private void bloqueioSaturacao(Resposta resposta) {
+        assertAll(
+            ()->assertEquals(200,resposta.status()),
+            ()->assertEquals("LOCAL",resposta.campo("estado")),
+            ()->assertEquals("EmCurso",resposta.campo("codigo")),
+            ()->assertEquals("15",resposta.retry()),
+            ()->assertEquals(15,resposta.espera()));
+    }
+
+    private int tokens(ViagemTeste v) {
+        return jdbc.queryForObject("SELECT tokens FROM mapbox_navegacao WHERE viagem_id=?",Integer.class,v.id());
+    }
+
+    private long globalMensal() {
+        return jdbc.queryForObject("SELECT COALESCE((SELECT elementos FROM consumo_matriz_viaria WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'),0)",
+            Long.class,java.sql.Date.valueOf(LocalDate.now(clock).withDayOfMonth(1)));
     }
 }

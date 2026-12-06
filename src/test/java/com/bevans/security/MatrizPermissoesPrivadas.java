@@ -53,6 +53,8 @@ final class MatrizPermissoesPrivadas {
         CANCELAR_ALTERACAO("DELETE", OPERACAO + "/minha/alteracao/{alteracao}", Cenario.IDA, 403, 204, 404, 404),
         CANCELAR_PRESENCA("POST", OPERACAO + "/minha/cancelar-presenca", Cenario.IDA, 403, 200, 404, 404),
         PLANEJAR_VOLTA("PUT", OPERACAO + "/minha/planejar-volta", Cenario.IDA, 403, 204, 404, 404),
+        CONFIRMAR_PRESENCA("POST", "/rota/confirmar", Cenario.SEM_VIAGEM, 403, 200, 403, 403, "turmaId, usuarioId e status"),
+        MINHA_CONFIRMACAO("GET", "/rota/minha-confirmacao", Cenario.SEM_VIAGEM, 403, 200, 403, 403, "turmaId e usuarioId"),
         INICIAR("POST", "/rota/iniciar", Cenario.SEM_VIAGEM, 200, 403, 403, 403, "turmaId no corpo"),
         OTIMIZAR("GET", "/rota/otimizar", Cenario.SEM_VIAGEM, 200, 403, 403, 403, "turmaId e sentido"),
         ENCERRAR("POST", "/rota/encerrar", Cenario.VOLTA, 200, 403, 403, 403, "turmaId e viagemId"),
@@ -185,6 +187,8 @@ final class MatrizPermissoesPrivadas {
                 Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atribuição no banco, a tentativa do dono de atribuir a um pendente ou recusado, a leitura de status por motorista com vínculo aprovado e o encerramento do SSE na revalidação após revogar o vínculo.
 
                 Os 403 da turma excluída reproduzem as decisões de autorização que já bloqueiam o ator por papel ou titularidade. A expectativa de 404 fica para os casos em que o recurso está indisponível. O diagnóstico do PR #120 separou essas negações das respostas 500 e da leitura de roteiro que ainda retornava 200.
+
+                O teste de mapeamentos verifica a presença de cada GET, POST, PUT e DELETE dos controllers de operação, coleta privada, rota e posição de viagem. Testes direcionados verificam o HTTP 404 com mensagem genérica para Directions e para o histórico do antigo dono de uma turma excluída.
 
                 ## Grade principal
 

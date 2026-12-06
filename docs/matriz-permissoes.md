@@ -8,6 +8,8 @@ Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atrib
 
 Os 403 da turma excluída reproduzem as decisões de autorização que já bloqueiam o ator por papel ou titularidade. A expectativa de 404 fica para os casos em que o recurso está indisponível. O diagnóstico do PR #120 separou essas negações das respostas 500 e da leitura de roteiro que ainda retornava 200.
 
+O teste de mapeamentos verifica a presença de cada GET, POST, PUT e DELETE dos controllers de operação, coleta privada, rota e posição de viagem. Testes direcionados verificam o HTTP 404 com mensagem genérica para Directions e para o histórico do antigo dono de uma turma excluída.
+
 ## Grade principal
 
 | Endpoint | Anônimo | Dono | Outro motorista | Aprovado | Pendente | Recusado | Aprovado fora | Dono excluída |
@@ -41,6 +43,8 @@ Os 403 da turma excluída reproduzem as decisões de autorização que já bloqu
 | DELETE /operacoes/VIAGEM/{viagem}/minha/alteracao/{alteracao} | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 403 |
 | POST /operacoes/VIAGEM/{viagem}/minha/cancelar-presenca | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
 | PUT /operacoes/VIAGEM/{viagem}/minha/planejar-volta | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 403 |
+| POST /rota/confirmar | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| GET /rota/minha-confirmacao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
 | POST /rota/iniciar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | GET /rota/otimizar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | POST /rota/encerrar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
@@ -56,6 +60,8 @@ Os 403 da turma excluída reproduzem as decisões de autorização que já bloqu
 | GET /viagens/{viagem}/radar | 401 | 200 | 403 | 200 | 403 | 403 | 403 | 404 |
 | GET /viagens/{viagem}/localizacao/eventos | 401 | 200 | 403 | 200 | 403 | 403 | 403 | 404 |
 
+- POST /rota/confirmar recebe turmaId, usuarioId e status.
+- GET /rota/minha-confirmacao recebe turmaId e usuarioId.
 - POST /rota/iniciar recebe turmaId no corpo.
 - GET /rota/otimizar recebe turmaId e sentido.
 - POST /rota/encerrar recebe turmaId e viagemId.
@@ -124,6 +130,8 @@ Comparação em fixtures de teste para a identidade de outro motorista. A distin
 | DELETE /operacoes/VIAGEM/{viagem}/minha/alteracao/{alteracao} | 404 | 403 | Baixa |
 | POST /operacoes/VIAGEM/{viagem}/minha/cancelar-presenca | 404 | 403 | Baixa |
 | PUT /operacoes/VIAGEM/{viagem}/minha/planejar-volta | 404 | 403 | Baixa |
+| POST /rota/confirmar | 403 | 403 | Uniforme |
+| GET /rota/minha-confirmacao | 403 | 403 | Uniforme |
 | POST /rota/iniciar | 403 | 403 | Uniforme |
 | GET /rota/otimizar | 403 | 403 | Uniforme |
 | POST /rota/encerrar | 403 | 403 | Uniforme |

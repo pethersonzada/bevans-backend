@@ -234,6 +234,26 @@ class MatrizPermissoesPrivadasHttpTest {
         assertEquals(documento(), Files.readString(Path.of("docs", "matriz-permissoes.md")));
     }
 
+    @Test
+    void directionsDoDonoDeTurmaExcluidaRetorna404Generico() throws Exception {
+        var celula = new Celula(Acao.LER_GPS, Papel.DONO_EXCLUIDA, Situacao.NORMAL);
+        var dados = cenario(celula);
+        var pedido = request(HttpMethod.POST, "/viagens/{id}/directions", dados.viagem());
+        corpo(pedido, Map.of("revisao", 0, "inicio", 1, "fim", 1, "tentativa", "PADRAO"));
+        var resposta = executar(pedido, dados.ator(celula.papel()));
+        verificarErro(404, dados, resposta);
+        assertEquals("Operação ou passageiro não encontrado.", json.readTree(texto(resposta)).path("mensagem").asText());
+    }
+
+    @Test
+    void historicoDoDonoDeTurmaExcluidaRetorna404Generico() throws Exception {
+        var celula = new Celula(Acao.HISTORICO, Papel.DONO_EXCLUIDA, Situacao.NORMAL);
+        var dados = cenario(celula);
+        var resposta = executar(requisicao(celula, dados, dados.aprovado().id()), dados.ator(celula.papel()));
+        verificarErro(404, dados, resposta);
+        assertEquals("Operação ou passageiro não encontrado.", json.readTree(texto(resposta)).path("mensagem").asText());
+    }
+
     private static MockHttpServletRequestBuilder encerramento(Long turma, long viagem) {
         return request(HttpMethod.POST, "/rota/encerrar")
                 .param("turmaId", turma.toString()).param("viagemId", Long.toString(viagem));
@@ -260,6 +280,12 @@ class MatrizPermissoesPrivadasHttpTest {
                     new OperacaoDTO.Alteracao(EstadoOperacional.EMBARCADO, false, d.versaoRegistro(), null));
             case DECIDIR_ALTERACAO -> corpo(pedido, new AlteracaoViagemDTO.Decisao(false));
             case SOLICITAR_ALTERACAO, PLANEJAR_VOLTA -> corpo(pedido, new AlteracaoViagemDTO.Pedido(d.enderecoAlternativo()));
+            case CONFIRMAR_PRESENCA, MINHA_CONFIRMACAO -> {
+                var ator = d.ator(celula.papel());
+                var usuarioId = ator == null ? aluno : ator.id();
+                pedido.param("turmaId", Long.toString(turma)).param("usuarioId", usuarioId.toString());
+                if (acao == Acao.CONFIRMAR_PRESENCA) pedido.param("status", "NAO_VOU");
+            }
             case INICIAR -> corpo(pedido, new ContratosEntrada.InicioViagem(turma, "IDA", "PRIVADA"));
             case OTIMIZAR -> pedido.param("turmaId", Long.toString(turma)).param("sentido", "IDA");
             case ENCERRAR -> pedido.param("turmaId", Long.toString(turma)).param("viagemId", Long.toString(viagem));
@@ -367,8 +393,8 @@ class MatrizPermissoesPrivadasHttpTest {
                 var chave = campo.getKey().toLowerCase(java.util.Locale.ROOT).replace("_", "");
                 var valor = campo.getValue();
                 assertFalse(CAMPOS_PESSOAIS.contains(chave) && !valor.isNull(), "O corpo contém campo pessoal");
-                if (valor.isIntegralNumber() && Set.of("alunoid", "usuarioid", "enderecoid", "enderecoidaplanejadoid",
-                        "enderecovoltaplanejadoid").contains(chave)) {
+                if (valor.isIntegralNumber() && Set.of("alunoid", "usuarioid", "enderecoid", "enderecoida",
+                        "enderecovolta", "enderecoidaplanejadoid", "enderecovoltaplanejadoid").contains(chave)) {
                     assertTrue(proibidos.stream().noneMatch(p -> valor.longValue() ==
                             (chave.startsWith("endereco") ? p.endereco() : p.id())), "O corpo contém ID de terceiro");
                 }

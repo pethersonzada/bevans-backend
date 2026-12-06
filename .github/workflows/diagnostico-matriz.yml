@@ -22,6 +22,51 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Preparar observação sanitizada do HTTP 500
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          arquivo = Path('src/test/java/com/bevans/security/MatrizPermissoesPrivadasHttpTest.java')
+          fonte = arquivo.read_text()
+          assinatura = '    private void verificarErro(int esperado, Dados dados, MvcResult resultado) throws Exception {\n'
+          assert fonte.count(assinatura) == 1
+          observacao = r'''        if (resultado.getResponse().getStatus() == 500) {
+                      Exception ex = resultado.getResolvedException();
+                      String corpo = texto(resultado);
+                      JsonNode jsonErro = json.readTree(corpo);
+                      String textoErro = corpo + "\n" + jsonErro.findValuesAsText("erro") + "\n" + jsonErro.findValuesAsText("mensagem");
+                      boolean mensagem = false;
+                      boolean classe = false;
+                      for (Throwable atual = ex; atual != null; atual = atual.getCause()) {
+                          mensagem |= atual.getMessage() != null && !atual.getMessage().isBlank()
+                                  && textoErro.contains(atual.getMessage());
+                          classe |= textoErro.contains(atual.getClass().getName())
+                                  || textoErro.contains(atual.getClass().getSimpleName());
+                      }
+                      boolean stack = java.util.regex.Pattern.compile("(?im)(^\\s*at [\\w.$]+\\(|\"(?:trace|stacktrace)\"\\s*:|Caused by:)").matcher(textoErro).find();
+                      Throwable causa = ex == null ? null : ex.getCause();
+                      Throwable origem = causa == null ? ex : causa;
+                      String linha = origem == null ? "indisponível" : origem.getClass().getName();
+                      if (origem instanceof NullPointerException && origem.getMessage() != null) {
+                          java.util.regex.Matcher partes = java.util.regex.Pattern.compile(
+                                  "Cannot invoke \"(com\\.bevans\\.model\\.[\\w.$()]+)\" because the return value of \"(com\\.bevans\\.model\\.[\\w.$()]+)\" is null")
+                                  .matcher(origem.getMessage());
+                          if (partes.matches()) linha += ": Cannot invoke \"" + partes.group(1)
+                                  + "\" because the return value of \"" + partes.group(2) + "\" is null";
+                      }
+                      if (origem != null) {
+                          linha += java.util.Arrays.stream(origem.getStackTrace())
+                                  .filter(p -> p.getClassName().startsWith("com.bevans."))
+                                  .findFirst().map(p -> " em " + p.getClassName() + "." + p.getMethodName()
+                                          + ":" + p.getLineNumber()).orElse("");
+                      }
+                      System.out.println("MATRIZ_500|" + (causa == null ? "Exceção direta: " : "Caused by: ")
+                              + linha + "|" + mensagem + "|" + classe + "|" + stack);
+                  }
+          '''
+          arquivo.write_text(fonte.replace(assinatura, assinatura + observacao))
+          PY
       - name: Executar a matriz HTTP
         run: mvn -B -Dtest=MatrizPermissoesPrivadasHttpTest -DfailIfNoTests=false test > "$RUNNER_TEMP/matriz-maven.log" 2>&1
       - name: Anotar resultados da matriz
@@ -29,6 +74,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import collections
+          import json
           import os
           import re
           import xml.etree.ElementTree as ET
@@ -135,6 +181,7 @@ jobs:
           grupos = collections.defaultdict(list)
           contagem = collections.Counter()
           observados = {}
+          detalhes = []
           por_situacao = collections.defaultdict(collections.Counter)
           for teste in testes:
               nome = teste.get('name', '')
@@ -154,7 +201,13 @@ jobs:
               por_situacao[situacao]['executadas'] += 1
               if problema is not None:
                   por_situacao[situacao][problema.tag] += 1
-                  grupos[mensagem_segura(problema)].append((metodo, papel, endpoint, situacao))
+                  mensagem = mensagem_segura(problema)
+                  grupos[mensagem].append((metodo, papel, endpoint, situacao))
+                  observacao = re.search(r'^MATRIZ_500\|([^|\n]+)\|(true|false)\|(true|false)\|(true|false)$',
+                                        teste.findtext('system-out', default=''), re.MULTILINE)
+                  detalhes.append(dict(endpoint=endpoint, papel=papel, situacao=situacao, mensagem=mensagem,
+                                       esperado=esperado, obtido=observados[endpoint, papel, situacao],
+                                       observacao=list(observacao.groups()) if observacao else []))
 
           nomes = (
               ('1', 'passageiroNaoAtribuiNemRemoveEscolhaDeOutroPassageiro', '403 nas duas ações, escolha do outro aluno preservada'),
@@ -200,5 +253,59 @@ jobs:
                      'error' if i < (9 if compilacao or contexto else 10) else 'notice')
           if tem_excedentes:
               anotar('Matriz: grupos adicionais', f'{len(grupos)-vagas+1} grupos além do limite de anotações.')
+          ordenados = sorted(grupos, key=lambda mensagem: -len(grupos[mensagem]))
+          Path(os.environ['RUNNER_TEMP'], 'matriz-ocorrencias.json').write_text(json.dumps(
+              dict(grupos=ordenados, ocorrencias=detalhes), ensure_ascii=False))
           Path(os.environ['GITHUB_STEP_SUMMARY']).write_text('\n\n'.join(resumo) + '\n')
+          PY
+      - name: Anotar falhas restantes e causas de HTTP 500
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+
+          arquivo = Path(os.environ['RUNNER_TEMP'], 'matriz-ocorrencias.json')
+          if not arquivo.exists():
+              print('::notice title=Matriz: complemento::Sem dados para complementar.')
+              raise SystemExit(0)
+          dados = json.loads(arquivo.read_text())
+          linhas = dados['ocorrencias']
+          titulos = dados['grupos']
+          sumario = Path(os.environ['GITHUB_STEP_SUMMARY'])
+
+          def anotar(titulo, texto):
+              mensagem = texto.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::notice title=Matriz: {titulo}::{mensagem}')
+              with sumario.open('a') as destino:
+                  destino.write('\n\n### ' + titulo + '\n\n' + texto + '\n')
+
+          def causas(linha):
+              esperado, obtido = linha['esperado'], linha['obtido']
+              if obtido == '403' and esperado == 404:
+                  return 'premissa de status; acesso negado'
+              if obtido == '500':
+                  return 'defeito; falha interna'
+              if str(obtido).startswith('2') and esperado >= 400:
+                  return 'defeito; acesso concedido'
+              return 'revisar'
+
+          def grade(subgrupo):
+              return '\n'.join(f"{l['endpoint']} | {l['papel']} | {l['situacao']} | {l['esperado']}/{l['obtido']} | {causas(l)}"
+                               for l in subgrupo) or 'Nenhuma ocorrência.'
+
+          anotar('grupos restantes', grade([l for l in linhas if l['mensagem'] in set(titulos[17:])]))
+          anotar('viagem encerrada', grade([l for l in linhas if l['situacao'] == 'ENCERRADA']))
+          anotar('negações 403', grade([l for l in linhas if l['obtido'] == '403' and l['esperado'] == 404]))
+          grupos_500 = collections.Counter((l['endpoint'], tuple(l['observacao'])) for l in linhas if l['obtido'] == '500')
+          relatorio = []
+          for (endpoint, observacao), n in sorted(grupos_500.items()):
+              if not observacao:
+                  relatorio.append(f'{endpoint} | {n} | observação indisponível')
+                  continue
+              causa, mensagem, classe, stack = observacao
+              relatorio.append(f'{endpoint} | {n} | {causa} | corpo mensagem/classe/stack: {mensagem}/{classe}/{stack}')
+          anotar('causas e corpo do HTTP 500', '\n'.join(relatorio) or 'Nenhum HTTP 500.')
           PY

@@ -102,9 +102,9 @@ public class MapboxGateway {
                     ()->operacoes.reservarMapbox(viagem,uid,revisao,inicio,fim,ativo));
             }
             var p=preparado.get();
-            var resultado=cache.singleFlight(viagem,requestId,revisao,()->{
-                var chave=NavigationRouteCache.chave(viagem,revisao,inicio,fim,p,tentativa,
-                    raioEfetivo(tentativa,true,p.precisao()));
+            var chave=NavigationRouteCache.chave(viagem,revisao,inicio,fim,p,tentativa,
+                raioEfetivo(tentativa,true,p.precisao()));
+            var resultado=cache.singleFlight(chave,requestId,()->{
                 var salvo=cache.obter(chave);
                 if(salvo!=null)return metadados(salvo,p,"CACHE",legado);
                 try{

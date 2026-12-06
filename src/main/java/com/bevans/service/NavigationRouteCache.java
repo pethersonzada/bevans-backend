@@ -2,6 +2,7 @@ package com.bevans.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -15,15 +16,20 @@ import java.util.function.Supplier;
 final class NavigationRouteCache {
     private static final int MAX=500;
     private static final int MAX_EM_CURSO=64;
+    private static final int MAX_SEGUIDORES_POR_CHAVE=4;
+    private static final int MAX_SEGUIDORES=16;
     private static final long TTL=300;
     private final Clock clock;
     private record Entrada(MapboxGateway.Resultado resultado,Instant vence){}
     record Chave(Long viagem,long revisao,int inicio,int fim,long x,long y,int setor,
         MapboxGateway.Tentativa tentativa,Integer raio){}
-    private record Pedido(Long viagem,UUID requestId){}
+    private record ChavePedido(Long viagem,UUID requestId){}
+    private record Pedido(ChavePedido chave,long revisao,int inicio,int fim,MapboxGateway.Tentativa tentativa,Integer raio){}
     private final Map<Chave,Entrada> espacial=new LinkedHashMap<>(16,0.75f,true);
     private final Map<Pedido,Entrada> respostas=new LinkedHashMap<>();
     private final Map<Pedido,CompletableFuture<MapboxGateway.Resultado>> emCurso=new LinkedHashMap<>();
+    private final Map<ChavePedido,Integer> seguidoresPorChave=new HashMap<>();
+    private int seguidores;
     NavigationRouteCache(Clock clock){this.clock=clock;}
     static Chave chave(Long viagem,long revisao,int inicio,int fim,OperacaoService.PreparacaoMapbox p,
             MapboxGateway.Tentativa tentativa,Integer raio){
@@ -50,27 +56,42 @@ final class NavigationRouteCache {
         while(espacial.size()>MAX)espacial.remove(espacial.keySet().iterator().next());
     }
     MapboxGateway.Resultado singleFlight(Long viagem,UUID id,long revisao,Supplier<MapboxGateway.Resultado> tarefa){
-        if(id==null)return tarefa.get();
-        var chave=new Pedido(viagem,id);
+        return singleFlight(new Pedido(new ChavePedido(viagem,id),revisao,0,0,null,null),tarefa);
+    }
+    MapboxGateway.Resultado singleFlight(Chave rota,UUID id,Supplier<MapboxGateway.Resultado> tarefa){
+        var chave=new ChavePedido(rota.viagem(),id);
+        return singleFlight(new Pedido(chave,rota.revisao(),rota.inicio(),rota.fim(),rota.tentativa(),rota.raio()),tarefa);
+    }
+    private MapboxGateway.Resultado singleFlight(Pedido pedido,Supplier<MapboxGateway.Resultado> tarefa){
+        var chave=pedido.chave();
+        if(chave.requestId()==null)return tarefa.get();
+        long revisao=pedido.revisao();
         CompletableFuture<MapboxGateway.Resultado> futuro;
         boolean lider;
         synchronized(this){
             limpar();
-            var e=respostas.get(chave);
+            var e=respostas.get(pedido);
             if(e!=null&&e.resultado().revisao()==revisao)return e.resultado();
-            var existente=emCurso.get(chave);
+            var existente=emCurso.get(pedido);
             lider=existente==null;
             if(lider&&emCurso.size()>=MAX_EM_CURSO)return MapboxGateway.emCurso(revisao);
+            if(!lider){
+                int nestaChave=seguidoresPorChave.getOrDefault(chave,0);
+                if(nestaChave>=MAX_SEGUIDORES_POR_CHAVE||seguidores>=MAX_SEGUIDORES)
+                    return MapboxGateway.emCurso(revisao);
+                seguidoresPorChave.put(chave,nestaChave+1);
+                seguidores++;
+            }
             futuro=lider?new CompletableFuture<>():existente;
             if(lider){
-                emCurso.put(chave,futuro);
+                emCurso.put(pedido,futuro);
                 futuro.whenComplete((r,erro)->{
                     synchronized(this){
                         if(erro==null&&r!=null&&"VIARIA".equals(r.estado())){
-                            respostas.put(chave,new Entrada(r,clock.instant().plusSeconds(TTL)));
+                            respostas.put(pedido,new Entrada(r,clock.instant().plusSeconds(TTL)));
                             if(respostas.size()>MAX)respostas.remove(respostas.keySet().iterator().next());
                         }
-                        emCurso.remove(chave,futuro);
+                        emCurso.remove(pedido,futuro);
                     }
                 });
             }
@@ -79,14 +100,23 @@ final class NavigationRouteCache {
             try{futuro.complete(tarefa.get());}
             catch(Throwable erro){futuro.completeExceptionally(erro);}
         }
-        // O prazo pertence ao seguidor. O futuro compartilhado continua com o líder.
-        var espera=lider?futuro:futuro.copy().orTimeout(MapboxGateway.TIMEOUT_MAPBOX.plusSeconds(1).toMillis(),TimeUnit.MILLISECONDS);
-        try{return espera.join();}
+        try{
+            // O prazo pertence ao seguidor. O futuro compartilhado continua com o líder.
+            var espera=lider?futuro:futuro.copy().orTimeout(MapboxGateway.TIMEOUT_MAPBOX.plusSeconds(1).toMillis(),TimeUnit.MILLISECONDS);
+            return espera.join();
+        }
         catch(CompletionException e){
             if(!lider&&e.getCause() instanceof TimeoutException)return MapboxGateway.emCurso(revisao);
             if(e.getCause() instanceof RuntimeException r)throw r;
             if(e.getCause() instanceof Error erro)throw erro;
             throw e;
+        }finally{
+            if(!lider){
+                synchronized(this){
+                    seguidoresPorChave.computeIfPresent(chave,(k,n)->n==1?null:n-1);
+                    seguidores--;
+                }
+            }
         }
     }
 }

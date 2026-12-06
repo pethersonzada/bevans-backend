@@ -80,7 +80,7 @@ final class NavigationRouteCache {
             catch(Throwable erro){futuro.completeExceptionally(erro);}
         }
         // O prazo pertence ao seguidor. O futuro compartilhado continua com o líder.
-        var espera=lider?futuro:futuro.copy().orTimeout(MapboxGateway.TIMEOUT_MAPBOX.plusSeconds(1).toMillis(),TimeUnit.MILLISECONDS);
+        var espera=lider?futuro:futuro.copy();
         try{return espera.join();}
         catch(CompletionException e){
             if(!lider&&e.getCause() instanceof TimeoutException)return MapboxGateway.emCurso(revisao);

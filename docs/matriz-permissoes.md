@@ -6,6 +6,8 @@ Dono excluída usa a identidade do dono e endereça sua turma excluída. As dema
 
 Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atribuição no banco, a tentativa do dono de atribuir a um pendente ou recusado, a leitura de status por motorista com vínculo aprovado e o encerramento do SSE na revalidação após revogar o vínculo.
 
+Os 403 da turma excluída reproduzem as decisões de autorização que já bloqueiam o ator por papel ou titularidade. A expectativa de 404 fica para os casos em que o recurso está indisponível. O diagnóstico do PR #120 separou essas negações das respostas 500 e da leitura de roteiro que ainda retornava 200.
+
 ## Grade principal
 
 | Endpoint | Anônimo | Dono | Outro motorista | Aprovado | Pendente | Recusado | Aprovado fora | Dono excluída |
@@ -30,15 +32,15 @@ Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atrib
 | GET /operacoes/VIAGEM/{viagem}/passageiros/{registro}/historico | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 404 |
 | GET /operacoes/VIAGEM/{viagem}/alteracoes | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 404 |
 | PUT /operacoes/VIAGEM/{viagem}/alteracoes/{alteracao} | 401 | 204 | 403 | 403 | 403 | 403 | 403 | 404 |
-| GET /operacoes/VIAGEM/{viagem}/minha | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| GET /operacoes/VIAGEM/{viagem}/minha/posicao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| GET /operacoes/VIAGEM/{viagem}/minha/historico | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
+| GET /operacoes/VIAGEM/{viagem}/minha | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| GET /operacoes/VIAGEM/{viagem}/minha/posicao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| GET /operacoes/VIAGEM/{viagem}/minha/historico | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
 | PUT /operacoes/VIAGEM/{viagem}/minha/estado | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| GET /operacoes/VIAGEM/{viagem}/minha/alteracao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| POST /operacoes/VIAGEM/{viagem}/minha/alteracao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| DELETE /operacoes/VIAGEM/{viagem}/minha/alteracao/{alteracao} | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 404 |
-| POST /operacoes/VIAGEM/{viagem}/minha/cancelar-presenca | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 404 |
-| PUT /operacoes/VIAGEM/{viagem}/minha/planejar-volta | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 404 |
+| GET /operacoes/VIAGEM/{viagem}/minha/alteracao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| POST /operacoes/VIAGEM/{viagem}/minha/alteracao | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| DELETE /operacoes/VIAGEM/{viagem}/minha/alteracao/{alteracao} | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 403 |
+| POST /operacoes/VIAGEM/{viagem}/minha/cancelar-presenca | 401 | 403 | 403 | 200 | 403 | 403 | 403 | 403 |
+| PUT /operacoes/VIAGEM/{viagem}/minha/planejar-volta | 401 | 403 | 403 | 204 | 403 | 403 | 403 | 403 |
 | POST /rota/iniciar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | GET /rota/otimizar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
 | POST /rota/encerrar | 401 | 200 | 403 | 403 | 403 | 403 | 403 | 403 |
@@ -78,13 +80,13 @@ Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atrib
 
 | Endpoint | Anônimo | Dono | Outro motorista | Aprovado | Pendente | Recusado | Aprovado fora | Dono excluída |
 |---|---|---|---|---|---|---|---|---|
-| GET /operacoes/VIAGEM/{viagem}/ordem | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
-| PUT /operacoes/VIAGEM/{viagem}/ordem | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
-| PUT /operacoes/VIAGEM/{viagem}/paradas/conclusao | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
-| PUT /operacoes/VIAGEM/{viagem}/passageiros/{registro}/estado | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
+| GET /operacoes/VIAGEM/{viagem}/ordem | 401 | 404 | 403 | 403 | 403 | 403 | 403 | 404 |
+| PUT /operacoes/VIAGEM/{viagem}/ordem | 401 | 404 | 403 | 403 | 403 | 403 | 403 | 404 |
+| PUT /operacoes/VIAGEM/{viagem}/paradas/conclusao | 401 | 404 | 403 | 403 | 403 | 403 | 403 | 404 |
+| PUT /operacoes/VIAGEM/{viagem}/passageiros/{registro}/estado | 401 | 404 | 403 | 403 | 403 | 403 | 403 | 404 |
 | PUT /operacoes/VIAGEM/{viagem}/minha/estado | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
-| POST /operacoes/VIAGEM/{viagem}/preparacao | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
-| GET /operacoes/VIAGEM/{viagem}/snapshot | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
+| POST /operacoes/VIAGEM/{viagem}/preparacao | 401 | 404 | 404 | 403 | 403 | 403 | 403 | 404 |
+| GET /operacoes/VIAGEM/{viagem}/snapshot | 401 | 404 | 403 | 403 | 403 | 403 | 403 | 404 |
 | PUT /viagens/{viagem}/localizacao | 401 | 404 | 404 | 404 | 404 | 404 | 404 | 404 |
 
 ## Existência de recursos

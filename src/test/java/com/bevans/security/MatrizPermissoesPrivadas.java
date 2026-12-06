@@ -101,12 +101,27 @@ final class MatrizPermissoesPrivadas {
         int status() {
             if (papel == Papel.ANONIMO) return 401;
             if (situacao == Situacao.ID_AUSENTE) return acao.ausente;
-            if (situacao == Situacao.EXCLUIDA || papel == Papel.DONO_EXCLUIDA) return acao.excluida;
+            if (situacao == Situacao.EXCLUIDA || papel == Papel.DONO_EXCLUIDA) return turmaExcluida();
             if (situacao == Situacao.ENCERRADA) return encerrada();
             return switch (papel) {
                 case DONO -> acao.dono;
                 case APROVADO -> acao.aprovado;
                 default -> 403;
+            };
+        }
+
+        private int turmaExcluida() {
+            if (papel == Papel.DONO || papel == Papel.DONO_EXCLUIDA) {
+                return switch (acao) {
+                    case MEU_REGISTRO, MINHA_POSICAO, MEU_HISTORICO, MINHA_ALTERACAO, SOLICITAR_ALTERACAO,
+                         CANCELAR_ALTERACAO, CANCELAR_PRESENCA, PLANEJAR_VOLTA -> 403;
+                    default -> acao.excluida;
+                };
+            }
+            return switch (acao) {
+                case LER_ORDEM, SALVAR_ORDEM, CONCLUIR_PARADA, ALTERAR_ESTADO, SNAPSHOT -> 403;
+                case PREPARAR -> papel == Papel.OUTRO_MOTORISTA ? acao.excluida : 403;
+                default -> acao.excluida;
             };
         }
 
@@ -168,6 +183,8 @@ final class MatrizPermissoesPrivadas {
                 Dono excluída usa a identidade do dono e endereça sua turma excluída. As demais colunas usam a turma do cenário. Recusado corresponde ao status REJEITADO no banco. Na atribuição, o passageiro aprovado usa o próprio ID. Todos os papéis podem fazer uma requisição a cada endpoint da grade, ainda que o servidor a negue. n/a fica reservado a combinações sem cenário aplicável.
 
                 Os cenários adicionais cobrem a escolha de outro passageiro sem alterar a atribuição no banco, a tentativa do dono de atribuir a um pendente ou recusado, a leitura de status por motorista com vínculo aprovado e o encerramento do SSE na revalidação após revogar o vínculo.
+
+                Os 403 da turma excluída reproduzem as decisões de autorização que já bloqueiam o ator por papel ou titularidade. A expectativa de 404 fica para os casos em que o recurso está indisponível. O diagnóstico do PR #120 separou essas negações das respostas 500 e da leitura de roteiro que ainda retornava 200.
 
                 ## Grade principal
 

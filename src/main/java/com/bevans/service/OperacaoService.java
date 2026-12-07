@@ -257,7 +257,7 @@ public class OperacaoService {
     @Transactional
     public void salvarOrdemAtiva(Long ref, String uid, OrdemRoteiroDTO.Pedido pedido) {
         var o = buscar(TipoOperacao.VIAGEM, ref); dono(o, uid);
-        lock(o); em.refresh(o); validarAtivaEditavel(o);
+        lock(o); validarAtivaEditavel(o);
         var rs = registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         exigirVersao(pedido, tokenAtiva(o, rs)); exigirAcaoSalvar(pedido);
         var pontos = lerRoteiro(o.getRoteiroEfetivo());
@@ -375,6 +375,9 @@ public class OperacaoService {
             em.refresh(viagem);
         }
         else{var e=excursoes.lockById(o.execucao.getExcursao().getId()).orElseThrow(this::naoEncontrado);em.refresh(e,LockModeType.PESSIMISTIC_WRITE);em.refresh(o.execucao);}
+        // A operação pode ter sido carregada antes de esperar pelo lock do agregado.
+        // Releia sua versão, roteiro e conclusões antes de qualquer read-modify-write.
+        em.refresh(o);
     }
     private boolean ativa(OperacaoViagem o){return o.tipo==TipoOperacao.VIAGEM?"EM_ANDAMENTO".equals(o.viagem.getStatus()):o.execucao.getEstado()==EstadoExecucaoExcursao.EM_ANDAMENTO;}
     @EventListener @Transactional public void viagem(EventosDeViagem.Viagem e){
@@ -472,7 +475,7 @@ public class OperacaoService {
     private OperacaoViagem autorizarMapbox(Long ref,String uid,long revisao){
         var o=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,ref)
             .orElseThrow(()->new AccessDeniedException("Operação indisponível."));
-        dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        dono(o,uid);lock(o);dono(o,uid);
         var turma=o.viagem.getTurma();
         if(turma.isExcluido()||!turma.getMotorista().getId().equals(o.motorista.getId()))
             throw new AccessDeniedException("Operação indisponível.");
@@ -620,7 +623,7 @@ public class OperacaoService {
     }
     @Transactional
     public OperacaoDTO.Snapshot concluirParada(Long ref,String uid,OperacaoDTO.ConclusaoParadaRequest pedido){
-        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);dono(o,uid);
         var turma=o.viagem.getTurma();
         if(turma.isExcluido()||!Objects.equals(turma.getMotorista().getId(),o.motorista.getId()))throw new AccessDeniedException("Operação indisponível.");
         if(pedido==null||pedido.revisao()==null||pedido.chave()==null||pedido.concluida()==null)
@@ -732,7 +735,7 @@ public class OperacaoService {
     @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
     public void planejarVoltaDuranteIda(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
         var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
-        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        lock(o);var u=passageiroAlteracao(o,uid);
         if(!podePlanejarVolta(o))throw conflito("Planejamento antecipado disponível durante a ida privada para a volta porta a porta.");
         var endereco=enderecoAlteracao(pedido==null?null:pedido.enderecoId(),u.getId(),true);
         var turma=o.viagem.getTurma();
@@ -751,7 +754,7 @@ public class OperacaoService {
     @Transactional
     public AlteracaoViagemDTO.Item solicitarAlteracao(Long ref,String uid,AlteracaoViagemDTO.Pedido pedido){
         var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
-        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        lock(o);var u=passageiroAlteracao(o,uid);
         var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         var r=rs.stream().filter(v->u.getId().equals(v.aluno.getId())).findFirst().orElse(null);
         exigirAlteravel(o,r,rs);
@@ -773,7 +776,7 @@ public class OperacaoService {
     @Transactional
     public AlteracaoViagemDTO.Item solicitarCancelamentoPresenca(Long ref,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
-        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        lock(o);var u=passageiroAlteracao(o,uid);
         var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
         var r=rs.stream().filter(v->u.getId().equals(v.aluno.getId())).findFirst().orElse(null);
         exigirCancelavel(o,r,rs);
@@ -829,7 +832,7 @@ public class OperacaoService {
     @Transactional
     public void cancelarAlteracao(Long ref,Long id,String uid){
         var o=buscar(TipoOperacao.VIAGEM,ref);passageiroAlteracao(o,uid);
-        lock(o);em.refresh(o);var u=passageiroAlteracao(o,uid);
+        lock(o);var u=passageiroAlteracao(o,uid);
         var a=alteracoes.findById(id).filter(v->v.operacao.id.equals(o.id)&&v.aluno.getId().equals(u.getId())).orElseThrow(this::naoEncontrado);
         if("CANCELADA".equals(a.estado))return;
         if(!"PENDENTE".equals(a.estado))throw conflito("O pedido já foi analisado.");
@@ -846,7 +849,7 @@ public class OperacaoService {
     @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
     public void decidirAlteracao(Long ref,Long id,String uid,AlteracaoViagemDTO.Decisao decisao){
         if(decisao==null||decisao.aprovar()==null)throw new IllegalArgumentException("Informe a decisão.");
-        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);em.refresh(o);dono(o,uid);
+        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);lock(o);dono(o,uid);
         var a=alteracoes.findById(id).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);
         String estado=decisao.aprovar()?"APROVADA":"RECUSADA";
         if(estado.equals(a.estado))return;
@@ -993,7 +996,7 @@ public class OperacaoService {
                 .sorted(Comparator.comparing(ExecucaoInscricaoDTO::id))
                 .toList();
     }
-    @Transactional public OperacaoDTO.Registro alterarDono(TipoOperacao tipo,Long ref,Long registro,String uid,OperacaoDTO.Alteracao d){var o=buscar(tipo,ref);dono(o,uid);lock(o);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return alterar(o,r,d,"USUARIO:"+usuario(uid).getId(),"MOTORISTA",true);}
+    @Transactional public OperacaoDTO.Registro alterarDono(TipoOperacao tipo,Long ref,Long registro,String uid,OperacaoDTO.Alteracao d){var o=buscar(tipo,ref);dono(o,uid);lock(o);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return alterar(o,r,d,"USUARIO:"+usuario(uid).getId(),"MOTORISTA",true);}
     @Transactional public OperacaoDTO.Registro alterarMinha(Long ref,String uid,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.VIAGEM,ref);lock(o);var r=proprio(o,uid);return alterar(o,r,d,"USUARIO:"+r.aluno.getId(),"PASSAGEIRO",false);}
     @Transactional public OperacaoDTO.Registro alterarWeb(Long ref,String token,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.EXCURSAO,ref);lock(o);var r=web(o,token);return alterar(o,r,d,"INSCRICAO:"+r.inscricao.getId(),"WEB",false);}
     private OperacaoDTO.Registro alterar(OperacaoViagem o,RegistroOperacional r,OperacaoDTO.Alteracao d,String autor,String origem,boolean dono){

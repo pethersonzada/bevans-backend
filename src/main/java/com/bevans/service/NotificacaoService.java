@@ -72,6 +72,7 @@ public class NotificacaoService {
             if(!autorizacao.direto(evento.contextoTipo,evento.contextoId,evento.tipo,evento.usuarioId,evento.inscricaoId)){evento.estado="DESCARTADA";return;}
             salvar(evento,null,evento.usuarioId,evento.inscricaoId,agora);evento.estado="PROCESSADA";return;
         }
+        if(!autorizacao.operacaoDisponivel(evento.operacaoId)){evento.estado="DESCARTADA";return;}
         if(ContextoProximidadeService.TIPOS.contains(evento.tipo)&&!proximidade.valido(evento.operacaoId,evento.registroId,evento.tipo,evento.criadaEm)){evento.estado="DESCARTADA";return;}
         OperacaoViagem op=operacoes.findById(evento.operacaoId).orElseThrow();
         if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!Objects.equals(op.motorista.getId(),op.viagem.getTurma().getMotorista().getId()))){evento.estado="DESCARTADA";return;}
@@ -118,6 +119,7 @@ public class NotificacaoService {
         case "VIAGEM_INICIADA"->"A viagem foi iniciada.";
         case "VIAGEM_FINALIZADA"->"A viagem foi finalizada.";
         case "VIAGEM_CANCELADA"->"A viagem foi cancelada.";
+        case "TURMA_EXCLUIDA"->"A turma foi encerrada. Os compromissos futuros foram cancelados.";
         case "EMBARQUE_CONFIRMADO"->"O embarque foi confirmado.";
         case "DESEMBARQUE_CONFIRMADO"->"O desembarque foi confirmado.";
         case "NAO_EMBARCOU"->"Foi registrada uma ausência de embarque.";

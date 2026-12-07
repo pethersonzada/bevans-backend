@@ -126,6 +126,49 @@ class OperacaoIntegrationTest {
             assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.historicoConcluido(turma,intruso.getFirebaseUid(),null));
     }
 
+    @Test void eventosAntigosEEntregaReservadaNaoReabremTurmaExcluida(){
+        var c=cenario();var id=iniciar(c,"VOLTA");var uid=c.dono().getFirebaseUid();
+        var r=service.painel(TipoOperacao.VIAGEM,id,uid).registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,estado(EstadoOperacional.NAO_EMBARCOU,r.versao()));
+        viagens.encerrarRota(c.turma().getId());
+        String token="exclusao-local-"+UUID.randomUUID();
+        var d=dispositivos.registrar(c.aluno().getFirebaseUid(),new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),token,true));
+        distribuir();
+        var reserva=pushes.reservar();assertNotNull(reserva);assertEquals(token,reserva.token());
+        var vinculo=vinculos.findByTurmaIdAndAlunoId(c.turma().getId(),c.aluno().getId()).orElseThrow();
+        var op=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow();
+        String antiga="EXCLUSAO-ANTIGA-"+id;
+        eventos.publishEvent(new EventosDeViagem.Operacao(op.id,null,"VIAGEM_FINALIZADA",antiga));
+        eventos.publishEvent(new EventosDeViagem.Direto("PRESENCA_ALTERADA","PRESENCA_TURMA",vinculo.getId(),c.dono().getId(),null,antiga+":P"));
+        turmaService.deletarTurma(c.turma().getId());
+        assertFalse(pushes.confirmarEnvio(reserva));
+        distribuir();
+        assertEquals("DESCARTADA",exclusaoJdbc.queryForObject("select estado from outbox_notificacao where chave=?",String.class,antiga));
+        assertEquals("DESCARTADA",exclusaoJdbc.queryForObject("select estado from outbox_notificacao where chave=?",String.class,antiga+":P"));
+        assertEquals(1,notificacoes.listar(c.aluno().getFirebaseUid(),0,50).stream().filter(n->"TURMA_EXCLUIDA".equals(n.tipo())).count());
+        assertFalse(notificacoes.listar(c.dono().getFirebaseUid(),0,50).stream().anyMatch(n->"TURMA_EXCLUIDA".equals(n.tipo())));
+        dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());
+    }
+
+    @Test void exclusaoReverteIntegralmenteCompromissosQuandoTransacaoFalha(){
+        var c=cenario();long id=c.turma().getId();
+        String codigo=turmaService.regenerarCodigoConvite(id).getCodigoConvite();
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(id,"Rota","Recife",CategoriaRota.OUTROS,
+            ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),null));
+        publicas.publicar(rota.id(),c.dono().getId(),true);
+        var pedido=embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(LocalDate.now(clock).plusDays(1),
+            "IDA",null,"Pin",-8.12,-35.12,true,null));
+        assertThrows(IllegalStateException.class,()->new org.springframework.transaction.support.TransactionTemplate(tx).executeWithoutResult(s->{
+            turmaService.deletarTurma(id);
+            throw new IllegalStateException("Falha antes do commit");
+        }));
+        assertEquals(codigo,turmas.findById(id).orElseThrow().getCodigoConvite());
+        assertEquals(Boolean.TRUE,exclusaoJdbc.queryForObject("select publicada from rotas_publicas where id=?",Boolean.class,rota.id()));
+        assertEquals("PENDENTE",exclusaoJdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pedido.id()));
+        assertEquals("AMBOS",exclusaoJdbc.queryForObject("select status from presencas where turma_id=?",String.class,id));
+        assertFalse(outbox.existsByChave("TURMA_EXCLUIDA:"+id+":"+c.aluno().getId()));
+    }
+
     @Test void exclusaoEInicioConcorrentesSerializamNoMesmoLock() throws Exception {
         var c=cenario();long turma=c.turma().getId();
         try(var pool=Executors.newFixedThreadPool(2)){

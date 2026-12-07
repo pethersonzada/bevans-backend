@@ -675,6 +675,9 @@ public class TurmaService {
             update rotas_publicas set ativa=false, publicada=false, versao=versao+1
             where turma_id=:id and (ativa=true or publicada=true)
             """).setParameter("id",turmaId).executeUpdate();
+        if(eventos!=null)for(Long aluno:alunoTurmaRepository.idsAprovados(turmaId))
+            eventos.publishEvent(new EventosDeViagem.Direto("TURMA_EXCLUIDA","TURMA_EXCLUIDA",turmaId,aluno,null,
+                "TURMA_EXCLUIDA:"+turmaId+":"+aluno));
         turmaRepository.delete(turma);
     }
 

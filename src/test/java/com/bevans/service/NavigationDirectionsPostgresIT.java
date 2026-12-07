@@ -883,9 +883,9 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
             assertEquals(4,requests.size(),"inicial, 503, geometria incompatível, nova geometria válida");
             assertEquals(4L,consultas(v));
             var depois=service.snapshotViagem(v.id(),v.uid());
-            assertEquals(antes.roteiro(),depois.roteiro());
-            assertEquals(antes.painel().registros(),depois.painel().registros());
-            assertEquals(antes.paradasConcluidas(),depois.paradasConcluidas());
+            assertTrue(json.valueToTree(antes.roteiro()).equals(json.valueToTree(depois.roteiro())),"roteiro oficial serializado inalterado");
+            assertTrue(json.valueToTree(antes.painel().registros()).equals(json.valueToTree(depois.painel().registros())),"registros operacionais inalterados");
+            assertTrue(json.valueToTree(antes.paradasConcluidas()).equals(json.valueToTree(depois.paradasConcluidas())),"conclusões oficiais inalteradas");
         } finally {server.stop(0);Files.deleteIfExists(fixture);}
     }
 }

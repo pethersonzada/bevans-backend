@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: cb59eb52333f546213ec738fe0a0c2825a63e0ba
+          ref: c7a006a4cd0ae7fda72ac9dcd9f49a164517c247
           path: frontend-validation
           persist-credentials: false
       - uses: actions/setup-java@v4

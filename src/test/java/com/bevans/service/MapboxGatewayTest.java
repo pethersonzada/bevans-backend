@@ -58,7 +58,7 @@ class MapboxGatewayTest {
         autorizar(1);resposta(200,"{\"code\":\"NoSegment\",\"message\":\"privado\"}",null);
         var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.RAIO);
         assertEquals("NoSegment",r.codigo());assertNull(r.dados());
-        autorizar(2);resposta(200,"{\"code\":\"Ok\",\"routes\":[{\"geometry\":{\"coordinates\":[[-35,-8],[-35.1,-8.1],[-35.2,-8.2]]},\"legs\":[{\"duration\":10},{\"duration\":20}]}],\"waypoints\":[{\"location\":[-35,-8]},{\"location\":[-35.1,-8.1]},{\"location\":[-35.2,-8.2]}],\"message\":\"privado\"}",null);
+        autorizar(2);resposta(200,"{\"code\":\"Ok\",\"routes\":[{\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[-35,-8],[-35.1,-8.1],[-35.2,-8.2]]},\"legs\":[{\"duration\":10},{\"duration\":20}]}],\"waypoints\":[{\"location\":[-35,-8]},{\"location\":[-35.1,-8.1]},{\"location\":[-35.2,-8.2]}],\"message\":\"privado\"}",null);
         var s=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.PADRAO);
         assertEquals("VIARIA",s.estado());assertEquals(2L,s.consultasDirections());
         assertFalse(s.dados().has("message"));assertFalse(s.toString().contains("privado"));
@@ -70,6 +70,33 @@ class MapboxGatewayTest {
         var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.PADRAO);
         assertEquals("LOCAL",r.estado());assertEquals("RespostaInvalida",r.codigo());assertNull(r.dados());
         verify(http,times(1)).sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any());
+    }
+    @Test void jsonQuebradoETipoNaoLinearNaoViramRota(){
+        autorizar(6);
+        for(String corpo:List.of("{","null","[]",
+            "{\"code\":\"Ok\",\"routes\":[{\"geometry\":{\"type\":\"MultiLineString\",\"coordinates\":[[-35,-8],[-35.1,-8.1],[-35.2,-8.2]]},\"legs\":[{\"duration\":10},{\"duration\":20}]}],\"waypoints\":[{\"location\":[-35,-8]},{\"location\":[-35.1,-8.1]},{\"location\":[-35.2,-8.2]}]}")){
+            resposta(200,corpo,null);
+            var r=gateway.navegar(1L,"dono",3,1,2,MapboxGateway.Tentativa.PADRAO);
+            assertEquals("RespostaInvalida",r.codigo());assertEquals(6L,r.consultasDirections());assertNull(r.dados());
+        }
+    }
+    @Test void corpoExcessivoCancelaAntesDeAcumular(){
+        var s=MapboxGateway.corpoLimitado(4);
+        var subscription=mock(java.util.concurrent.Flow.Subscription.class);
+        s.onSubscribe(subscription);
+        s.onNext(List.of(java.nio.ByteBuffer.wrap(new byte[]{65,66,67})));
+        s.onNext(List.of(java.nio.ByteBuffer.wrap(new byte[]{68,69})));
+        verify(subscription).cancel();
+        assertThrows(java.util.concurrent.CompletionException.class,()->s.getBody().toCompletableFuture().join());
+    }
+    @Test void corpoDentroDoLimiteConclui(){
+        var s=MapboxGateway.corpoLimitado(4);
+        var subscription=mock(java.util.concurrent.Flow.Subscription.class);
+        s.onSubscribe(subscription);
+        s.onNext(List.of(java.nio.ByteBuffer.wrap(new byte[]{65,66,67,68})));
+        s.onComplete();
+        assertEquals("ABCD",s.getBody().toCompletableFuture().join());
+        verify(subscription,never()).cancel();
     }
     @Test void falhaRedeMantemReservaEDegrada(){
         autorizar(5);

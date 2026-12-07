@@ -69,6 +69,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private MockMvc mvc;
     private HttpClient httpTeste;
     private boolean ensaioCruzado=false;
+    private boolean tipoInvalido=false;
     private JsonNode primeiraOrigemCruzada;
     private record ViagemTeste(Long id,String uid,Cenario c){}
     private record Resposta(int status,String retry,String cacheControl,JsonNode corpo){
@@ -95,7 +96,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
                 int n=path.substring(path.lastIndexOf('/')+1).split(";").length;
                 var body=json.createObjectNode();body.put("code",status==200?"Ok":"InvalidInput");
                 var rota=body.putArray("routes").addObject();
-                rota.putObject("geometry").putArray("coordinates").addArray().add(-35.0).add(-8.0);
+                rota.putObject("geometry").put("type",tipoInvalido?"MultiLineString":"LineString").putArray("coordinates").addArray().add(-35.0).add(-8.0);
                 ((com.fasterxml.jackson.databind.node.ArrayNode)rota.path("geometry").path("coordinates")).addArray().add(-35.1).add(-8.1);
                 var legs=rota.putArray("legs");var pontos=body.putArray("waypoints");
                 for(int i=0;i<n;i++){
@@ -831,6 +832,17 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
             if (esperando.getCount()>0) esperando.await(1,TimeUnit.MILLISECONDS);
         }
         assertEquals(0,esperando.getCount(),"Os seguidores admitidos devem aguardar o líder");
+    }
+
+    @Test void geometriaComTipoInvalidoNaoEntraNoCache()throws Exception{
+        preparar(31);var v=viagem(false);var id=UUID.randomUUID();
+        tipoInvalido=true;
+        var falha=chamar(v,v.uid(),0,1,2,origem(-8.05,90),id);
+        assertEquals("RespostaInvalida",falha.campo("codigo"));
+        assertEquals(1,requests.size());
+        avancar(30);tipoInvalido=false;
+        var valida=chamar(v,v.uid(),0,1,2,origem(-8.05,90),id);
+        assertEquals("VIARIA",valida.campo("estado"));assertEquals(2,requests.size());
     }
 
     /** Executa tela TS real em Node, com POST HTTP loopback para o controller/gateway/PG reais.

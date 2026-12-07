@@ -6,6 +6,10 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 import java.time.Duration;
 import java.time.Clock;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -22,6 +26,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class MapboxGateway {
     static final Duration TIMEOUT_MAPBOX=Duration.ofSeconds(8);
+    // Limite de segurança para resposta de até 24 destinos. Não é uma cota de consultas.
+    static final int MAX_RESPOSTA_BYTES=8*1024*1024;
+    static final int MAX_COORDENADAS=100_000;
     private final OperacaoService operacoes;
     private final OrcamentoMatrizViaria orcamento;
     private final HttpClient http;
@@ -85,7 +92,8 @@ public class MapboxGateway {
         var rota=dados.path("routes").path(0);
         var coords=rota.path("geometry").path("coordinates");
         var legs=rota.path("legs");
-        if(!coords.isArray()||coords.size()<2||!legs.isArray()||legs.size()!=quantidade-1)return false;
+        if(!"LineString".equals(rota.path("geometry").path("type").asText())||
+            !coords.isArray()||coords.size()<2||coords.size()>MAX_COORDENADAS||!legs.isArray()||legs.size()!=quantidade-1)return false;
         for(var c:coords)if(!coordenadaValida(c))return false;
         for(var p:dados.path("waypoints"))if(!coordenadaValida(p.path("location")))return false;
         for(var leg:legs){
@@ -93,6 +101,30 @@ public class MapboxGateway {
             if(!d.isNumber()||!Double.isFinite(d.asDouble())||d.asDouble()<0)return false;
         }
         return true;
+    }
+    private static final class CorpoExcedido extends RuntimeException {
+        CorpoExcedido(){super("Resposta do provedor acima do limite");}
+    }
+    /** Cancela a assinatura antes de acumular uma resposta excessiva. */
+    static HttpResponse.BodySubscriber<String> corpoLimitado(int limite){
+        var delegate=HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+        return new HttpResponse.BodySubscriber<String>(){
+            private Flow.Subscription upstream;
+            private long total;
+            private boolean terminado;
+            @Override public CompletionStage<String> getBody(){return delegate.getBody();}
+            @Override public void onSubscribe(Flow.Subscription s){upstream=s;delegate.onSubscribe(s);}
+            @Override public void onNext(List<ByteBuffer> buffers){
+                if(terminado)return;
+                for(var b:buffers)total+=b.remaining();
+                if(total>limite){
+                    terminado=true;upstream.cancel();delegate.onError(new CorpoExcedido());return;
+                }
+                delegate.onNext(buffers);
+            }
+            @Override public void onError(Throwable t){if(!terminado){terminado=true;delegate.onError(t);}}
+            @Override public void onComplete(){if(!terminado){terminado=true;delegate.onComplete();}}
+        };
     }
     public Resultado navegar(Long viagem,String uid,long revisao,int inicio,int fim,Tentativa tentativa){
         return navegar(viagem,uid,revisao,inicio,fim,tentativa,null,null);
@@ -188,7 +220,13 @@ public class MapboxGateway {
             if(heading!=null)url+="&bearings="+heading+",45"+";".repeat(reserva.pontos().size()-1);
             url+="&access_token="+URLEncoder.encode(token,StandardCharsets.UTF_8);
             var req=HttpRequest.newBuilder(URI.create(url)).timeout(TIMEOUT_MAPBOX).GET().build();
-            var futuro=http.sendAsync(req,HttpResponse.BodyHandlers.ofString());
+            var futuro=http.sendAsync(req,info->{
+                // Não precisamos do corpo para os códigos com classificação por status.
+                int status=info.statusCode();
+                if(status==429||status==401||status==403||status>=500)
+                    return HttpResponse.BodySubscribers.replacing("");
+                return corpoLimitado(MAX_RESPOSTA_BYTES);
+            });
             HttpResponse<String> resp;
             try{resp=futuro.get(TIMEOUT_MAPBOX.toMillis(),TimeUnit.MILLISECONDS);}
             finally{if(!futuro.isDone())futuro.cancel(true);}
@@ -201,7 +239,14 @@ public class MapboxGateway {
                 orcamento.devolverTokenNavegacao(viagem);
                 return local("Servidor",revisao,reserva.consultas(),30);
             }
-            var dados=json.readTree(resp.body());
+            if(resp.body()==null||resp.body().length()>MAX_RESPOSTA_BYTES)
+                return local("RespostaInvalida",revisao,reserva.consultas(),30);
+            JsonNode dados;
+            try{dados=json.readTree(resp.body());}
+            catch(com.fasterxml.jackson.core.JsonProcessingException ex){
+                return local("RespostaInvalida",revisao,reserva.consultas(),30);
+            }
+            if(dados==null||!dados.isObject())return local("RespostaInvalida",revisao,reserva.consultas(),30);
             String codigo=dados.path("code").asText();
             if("NoRoute".equals(codigo)||"NoSegment".equals(codigo)||"InvalidInput".equals(codigo))
                 return local(codigo,revisao,reserva.consultas(),15);
@@ -216,6 +261,10 @@ public class MapboxGateway {
         }catch(InterruptedException ex){Thread.currentThread().interrupt();return local("Cancelada",revisao,reserva.consultas(),15);}
         catch(Exception ex){
             Throwable causa=ex instanceof java.util.concurrent.ExecutionException?ex.getCause():ex;
+            for(Throwable atual=causa;atual!=null;atual=atual.getCause()){
+                if(atual instanceof CorpoExcedido)return local("RespostaInvalida",revisao,reserva.consultas(),30);
+                if(atual.getCause()==atual)break;
+            }
             if(causa instanceof java.util.concurrent.TimeoutException||causa instanceof HttpTimeoutException)
                 orcamento.devolverTokenNavegacao(viagem);
             return local("Rede",revisao,reserva.consultas(),30);

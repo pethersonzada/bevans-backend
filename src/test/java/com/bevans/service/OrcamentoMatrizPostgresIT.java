@@ -45,8 +45,8 @@ class OrcamentoMatrizPostgresIT {
             var tx=new TransactionTemplate(new DataSourceTransactionManager(fonte));
             for(int i=0;i<8;i++)tx.executeWithoutResult(st->contador.reservarDirectionsIda(100));
             assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(st->contador.reservarDirectionsIda(100)));
-            assertEquals(1L,tx.execute(st->contador.reservarNavegacao(1L)));
-            assertEquals(1L,tx.execute(st->contador.reservarNavegacao(2L)));
+            assertEquals(Long.valueOf(1L),tx.<Long>execute(st->contador.reservarNavegacao(1L)));
+            assertEquals(Long.valueOf(1L),tx.<Long>execute(st->contador.reservarNavegacao(2L)));
             var ex=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(st->contador.reservarNavegacao(3L)));
             assertEquals("OrcamentoGlobal",ex.codigo());
             assertTrue(ex.espera()>=10&&ex.espera()<=11);
@@ -56,7 +56,7 @@ class OrcamentoMatrizPostgresIT {
             var depois=new OrcamentoMatrizViaria(jdbc,Clock.fixed(Instant.parse("2026-12-02T00:00:01Z"),ZoneOffset.UTC),10,80);
             ReflectionTestUtils.setField(depois,"directionsDia",10L);
             ReflectionTestUtils.setField(depois,"directionsMes",20L);
-            assertEquals(1L,tx.execute(st->depois.reservarNavegacao(3L)));
+            assertEquals(Long.valueOf(1L),tx.<Long>execute(st->depois.reservarNavegacao(3L)));
         }finally{jdbc.execute("DROP SCHEMA "+schema+" CASCADE");}
     }
 

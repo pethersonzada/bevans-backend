@@ -30,14 +30,14 @@ class EvidenciasTests(unittest.TestCase):
         self.pg.mkdir()
         for nome in ("CorsSegurancaHttpTest", "OperacaoHttpTest"):
             escrever_suite(self.http, nome)
-        for nome in ("AutenticacaoPerfilPostgresIT", "OperacaoPostgresIT",
+        for nome in ("AutenticacaoPerfilPostgresIT", "OperacaoPostgresIT", "ConcorrenciaOperacionalPostgresIT",
                      "TurmaCapacidadePostgresIT", "UpgradeMainSchemaPostgresIT"):
             escrever_suite(self.pg, nome)
 
     def test_gera_evidencia_separando_http_simulado_de_postgresql(self):
         evidencia = gerar_evidencias(self.http, self.pg, "a" * 40)
         self.assertEqual(evidencia["api_http_simulada"]["testes_executados"], 4)
-        self.assertEqual(evidencia["postgresql_real_descartavel"]["testes_executados"], 8)
+        self.assertEqual(evidencia["postgresql_real_descartavel"]["testes_executados"], 10)
         self.assertFalse(evidencia["limites"]["firebase_real_verificado"])
         self.assertFalse(evidencia["limites"]["jornadas_webapp_reais_verificadas"])
         self.assertNotIn("local-test-only", json.dumps(evidencia))

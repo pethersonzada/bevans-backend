@@ -18,10 +18,48 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 class OrcamentoMatrizPostgresIT {
+    @Test void reservaAtivaProtegeTetoSemAumentarOrcamento() throws Exception {
+        String schema = "matrix_" + UUID.randomUUID().toString().replace("-", "");
+        var fonte = new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="+schema,"postgres","local-test-only");
+        var jdbc = new JdbcTemplate(fonte);
+        jdbc.execute("CREATE SCHEMA "+schema);
+        try {
+            try(var c=fonte.getConnection()){
+                ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/026-orcamento-matriz.sql"));
+                jdbc.execute("CREATE TABLE viagem(id bigint PRIMARY KEY)");
+                ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/032-gateway-mapbox.sql"));
+                ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/034-limite-directions-viagem.sql"));
+                ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/037-token-bucket-navegacao.sql"));
+            }
+            jdbc.update("INSERT INTO viagem(id) VALUES (1),(2),(3)");
+            var clock=Clock.fixed(Instant.parse("2026-12-01T23:59:50Z"),ZoneOffset.UTC);
+            var contador=new OrcamentoMatrizViaria(jdbc,clock,10,80);
+            ReflectionTestUtils.setField(contador,"directionsDia",10L);
+            ReflectionTestUtils.setField(contador,"directionsMes",20L);
+            ReflectionTestUtils.setField(contador,"reservaAtivas",20);
+            var tx=new TransactionTemplate(new DataSourceTransactionManager(fonte));
+            for(int i=0;i<8;i++)tx.executeWithoutResult(st->contador.reservarDirectionsIda(100));
+            assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(st->contador.reservarDirectionsIda(100)));
+            assertEquals(1L,tx.execute(st->contador.reservarNavegacao(1L)));
+            assertEquals(1L,tx.execute(st->contador.reservarNavegacao(2L)));
+            var ex=assertThrows(OrcamentoMatrizViaria.Indisponivel.class,()->tx.executeWithoutResult(st->contador.reservarNavegacao(3L)));
+            assertEquals("OrcamentoGlobal",ex.codigo());
+            assertTrue(ex.espera()>=10&&ex.espera()<=11);
+            assertEquals(10L,jdbc.queryForObject("SELECT quantidade FROM consumo_mapbox_diario WHERE produto='DIRECTIONS'",Long.class));
+            assertEquals(10L,jdbc.queryForObject("SELECT elementos FROM consumo_matriz_viaria WHERE modalidade='DIRECTIONS_TOTAL'",Long.class));
+            assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM mapbox_navegacao WHERE viagem_id=3",Long.class));
+            var depois=new OrcamentoMatrizViaria(jdbc,Clock.fixed(Instant.parse("2026-12-02T00:00:01Z"),ZoneOffset.UTC),10,80);
+            ReflectionTestUtils.setField(depois,"directionsDia",10L);
+            ReflectionTestUtils.setField(depois,"directionsMes",20L);
+            assertEquals(1L,tx.execute(st->depois.reservarNavegacao(3L)));
+        }finally{jdbc.execute("DROP SCHEMA "+schema+" CASCADE");}
+    }
+
     @Test void reservasConcorrentesSaoAtomicasEIndependentesDaTransacaoOperacional() throws Exception {
         String schema = "matrix_" + UUID.randomUUID().toString().replace("-", "");
         var fonte = new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="

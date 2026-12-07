@@ -33,6 +33,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Inventariar migrations e scripts SQL
+        run: |
+          bash scripts/ci/inventario_migrations.sh > "$RUNNER_TEMP/bevans-migrations.sha256"
+          bash scripts/ci/inventario_migrations.sh > "$RUNNER_TEMP/bevans-migrations-repeticao.sha256"
+          cmp "$RUNNER_TEMP/bevans-migrations.sha256" "$RUNNER_TEMP/bevans-migrations-repeticao.sha256"
+          sha256sum --strict --check "$RUNNER_TEMP/bevans-migrations.sha256"
+
       - name: Configurar Java 21
         uses: actions/setup-java@v4
         with:
@@ -59,6 +66,8 @@ jobs:
           done
 
       - name: Validar PostgreSQL e migrações
+        env:
+          HIBERNATE_DDL_AUTO: validate
         run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation verify
 
       - name: Validar privilégios da role da aplicação
@@ -81,6 +90,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: evidencias-backend-postgresql-descartavel
-          path: ${{ runner.temp }}/bevans-evidencias/resultado.json
+          path: |
+            ${{ runner.temp }}/bevans-evidencias/resultado.json
+            ${{ runner.temp }}/bevans-migrations.sha256
           if-no-files-found: error
           retention-days: 14

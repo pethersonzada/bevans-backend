@@ -24,6 +24,26 @@ Não inferir aplicação de migrações a partir do número do release ou do Hib
 | 020 | Fila transacional de exclusão de contas |
 | 021 | Snapshot operacional do roteiro completo |
 | 022 | Modalidade explícita das viagens |
+| 023–024 | Vínculo de passageiro e conclusão flexível de ida |
+| 026–030 | Orçamento, ordem, índices, alterações e revogação |
+| 031–035 | Telemetria, Mapbox, notificações e conclusão de paradas |
+| 036–037 | Índices do catálogo e token bucket de navegação |
+
+A numeração 025 está reservada a um script histórico da VM que não está
+versionado neste repositório; não o recriar nem inferir o seu conteúdo.
+O inventário do Git não comprova o estado de nenhuma instalação.
+
+Para gerar o inventário determinístico, sem conexão com banco:
+
+```bash
+bash scripts/ci/inventario_migrations.sh > migrations.sha256
+sha256sum --strict --check migrations.sha256
+```
+
+O CI anexa esse manifesto às evidências do PostgreSQL 16 descartável.
+O upgrade é testado tanto com registros legados quanto em schemas vazios
+independentes, incluindo validação Hibernate com role sem DDL, concorrência
+entre instalações isoladas e rollback do preflight de UID duplicado.
 
 Scripts em [migrations](migrations); 001–016 não foram reescritos nesta rodada.
 Verificar também o índice legado em `scripts/sql/001_viagem_ativa_unica.sql`.

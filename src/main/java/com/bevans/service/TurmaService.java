@@ -38,6 +38,8 @@ public class TurmaService {
     private final AlunoTurmaRepository alunoTurmaRepository;
     private final ViagemRepository viagemRepository;
     private final EntityManager entityManager;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private java.time.Clock clock=java.time.Clock.system(java.time.ZoneId.of("America/Recife"));
 
     public TurmaService(
             TurmaRepository turmaRepository,
@@ -420,11 +422,7 @@ public class TurmaService {
         String codigoSolicitado = codigo.trim().toUpperCase(java.util.Locale.ROOT);
         Turma turma = turmaRepository
                 .findByCodigoConvite(codigoSolicitado)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Código de convite inválido."
-                        )
-                );
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Recurso indisponível."));
 
         Usuario aluno = usuarioRepository
                 .findById(alunoId)
@@ -435,9 +433,10 @@ public class TurmaService {
                 );
 
         turma = turmaRepository.lockById(turma.getId())
-                .orElseThrow(() -> new IllegalArgumentException("Turma não encontrada."));
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Recurso indisponível."));
         // A regeneração pode ter terminado enquanto a solicitação aguardava o lock.
         entityManager.refresh(turma, LockModeType.PESSIMISTIC_WRITE);
+        if (turma.isExcluido()) throw new RecursoNaoEncontradoException("Recurso indisponível.");
         if (!codigoSolicitado.equals(turma.getCodigoConvite())) {
             throw new IllegalArgumentException("Código de convite inválido.");
         }
@@ -631,14 +630,63 @@ public class TurmaService {
         Turma turma = turmaRepository.lockById(turmaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Turma não encontrada."));
         entityManager.refresh(turma, LockModeType.PESSIMISTIC_WRITE);
-        if (turma.isExcluido() || viagemRepository.existsByTurmaIdAndStatus(turmaId, "EM_ANDAMENTO")) {
+        if (turma.isExcluido()) throw new RecursoNaoEncontradoException("Recurso indisponível.");
+        if (viagemRepository.existsByTurmaIdAndStatus(turmaId, "EM_ANDAMENTO")) {
             throw new TurmaComRotaAtivaException("Não é possível alterar vínculos ou excluir turma com viagem em andamento.");
         }
         return turma;
     }
 
     @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value="rotasOtimizadas",allEntries=true)
     public void deletarTurma(Long turmaId) {
-        turmaRepository.delete(bloquearTurmaSemViagemAtiva(turmaId));
+        Turma turma=bloquearTurmaSemViagemAtiva(turmaId);
+        var hoje=java.time.LocalDate.now(clock);
+        turma.setCodigoConvite(null);
+        entityManager.flush();
+        // Mantém os registros de viagens finalizadas e as presenças históricas.
+        entityManager.createNativeQuery("""
+            update presencas set status='NAO_VOU'
+            where turma_id=:id and data>=:hoje and status not in ('NAO_VOU','LIMPAR')
+              and not exists (select 1 from viagem v where v.id=presencas.viagem_id and v.status='FINALIZADA')
+            """).setParameter("id",turmaId).setParameter("hoje",hoje).executeUpdate();
+        // Mesmo lock da turma protege solicitação, aprovação, publicação e início de viagem.
+        entityManager.createNativeQuery("""
+            update solicitacoes_embarque set status='CANCELADO', versao=versao+1,
+                analisado_em=:agora, analisado_por=:motorista
+            where rota_id in (select id from rotas_publicas where turma_id=:id)
+              and data_operacao>=:hoje and status in ('PENDENTE','APROVADO')
+              and not exists (
+                select 1 from viagem v join operacoes_viagem o on o.viagem_id=v.id
+                join registros_operacionais r on r.operacao_id=o.id
+                where v.turma_id=:id and v.status='FINALIZADA'
+                  and v.rota_publica_id=solicitacoes_embarque.rota_id
+                  and v.sentido=solicitacoes_embarque.sentido
+                  and cast(v.data_criacao as date)=solicitacoes_embarque.data_operacao
+                  and r.aluno_id=solicitacoes_embarque.aluno_id and r.revogado=false
+              )
+            """).setParameter("id",turmaId).setParameter("hoje",hoje)
+                .setParameter("agora",clock.instant()).setParameter("motorista",turma.getMotorista().getId()).executeUpdate();
+        entityManager.createNativeQuery("""
+            update aluno_turma set status='CANCELADO'
+            where turma_id=:id and status='PENDENTE' and excluido=false
+            """).setParameter("id",turmaId).executeUpdate();
+        entityManager.createNativeQuery("""
+            update rotas_publicas set ativa=false, publicada=false, versao=versao+1
+            where turma_id=:id and (ativa=true or publicada=true)
+            """).setParameter("id",turmaId).executeUpdate();
+        if(eventos!=null)for(Long aluno:alunoTurmaRepository.idsAprovados(turmaId))
+            eventos.publishEvent(new EventosDeViagem.Direto("TURMA_EXCLUIDA","TURMA_EXCLUIDA",turmaId,aluno,null,
+                "TURMA_EXCLUIDA:"+turmaId+":"+aluno));
+        turmaRepository.delete(turma);
+    }
+
+    @Transactional(readOnly=true)
+    public List<ViagemRepository.HistoricoConcluido> historicoConcluido(Long turmaId,String uid,Long antes) {
+        if(uid==null||antes!=null&&antes<=0) throw new RecursoNaoEncontradoException("Recurso indisponível.");
+        var resultado=viagemRepository.historicoConcluido(turmaId,uid,antes==null?Long.MAX_VALUE:antes);
+        if(resultado.isEmpty()&&(antes==null||viagemRepository.historicoConcluido(turmaId,uid,Long.MAX_VALUE).isEmpty()))
+            throw new RecursoNaoEncontradoException("Recurso indisponível.");
+        return resultado;
     }
 }

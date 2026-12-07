@@ -358,6 +358,14 @@ public class TurmaController {
         );
     }
 
+    @Operation(summary = "Histórico somente leitura de viagens concluídas")
+    @GetMapping("/{turmaId}/historico")
+    @PreAuthorize("isAuthenticated()")
+    public List<com.bevans.repository.ViagemRepository.HistoricoConcluido> historico(
+            @PathVariable Long turmaId,@RequestParam(required=false) Long antes,java.security.Principal principal) {
+        return turmaService.historicoConcluido(turmaId,principal.getName(),antes);
+    }
+
     @Operation(summary = "Excluir Turma")
     @DeleteMapping("/{turmaId}")
     @PreAuthorize("@access.driverOfTurma(#p0)")

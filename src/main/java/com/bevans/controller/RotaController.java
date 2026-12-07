@@ -85,6 +85,8 @@ public class RotaController {
             Long usuarioId,
             Long turmaId
     ) {
+        if(turmaRepository.excluidaDoParticipante(turmaId,usuarioId))
+            throw new RecursoNaoEncontradoException("Recurso indisponível.");
         return alunoTurmaRepository
                 .existsByTurmaIdAndAlunoIdAndStatus(
                         turmaId,
@@ -177,6 +179,7 @@ public class RotaController {
             throw new AccessDeniedException("Passageiro não aprovado nesta turma.");
         }
         if(coletaPrivada!=null)coletaPrivada.prepararPresenca(turmaId,usuarioId,novoStatus);
+        else turmaRepository.lockById(turmaId).orElseThrow(()->new RecursoNaoEncontradoException("Recurso indisponível."));
 
         Presenca presenca = presencaRepository
                 .findByUsuarioIdAndTurmaIdAndData(

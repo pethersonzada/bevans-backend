@@ -1831,6 +1831,7 @@ class OperacaoIntegrationTest {
                 gpsExcursao.enviar(c.execucao(),c.dono(),fixExcursao("final",-8.0999,5,null));return 200;
             }catch(ResponseStatusException e){return e.getStatusCode().value();}});
             var encerramento=pool.submit(()->{fim.await();return execucoes.finalizar(c.excursao(),c.execucao(),c.dono());});
+            fim.countDown();
             int resultado=envio.get(20,TimeUnit.SECONDS);assertTrue(resultado==200||resultado==409);
             encerramento.get(20,TimeUnit.SECONDS);
             var dto=gpsExcursao.consultarParticipante(c.execucao(),c.token());

@@ -277,7 +277,9 @@ class ConcorrenciaOperacionalPostgresIT {
             ()->{viagens.iniciarComPlano(t,"IDA","PRIVADA",null,null);return true;});
         assertTrue(sucesso(inv.primeira()));falha(inv.segunda(),RecursoNaoEncontradoException.class);
         assertTrue(turmas.findById(t).isEmpty());assertEquals(0,count("select count(*) from viagem where turma_id=?",t));
-        assertEquals(StatusEmbarque.CANCELADO,pedidos.findById(pedido.id()).orElseThrow().getStatus());
+        // A turma excluída é filtrada pelo ORM; o tombstone e os dependentes
+        // são verificados diretamente na linha persistida, sem reabrir a associação.
+        assertEquals("CANCELADO",jdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pedido.id()));
         assertEquals(404,assertThrows(ResponseStatusException.class,()->embarques.analisar(pedido.id(),outra.dono().getId(),StatusEmbarque.APROVADO)).getStatusCode().value());
     }
     @RepeatedTest(10) void C07_inscricoesExcursao()throws Exception{

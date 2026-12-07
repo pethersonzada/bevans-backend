@@ -19,6 +19,8 @@ public class PosicaoExcursaoService {
     private final InscricaoExcursaoRepository inscricoes;private final RegistroOperacionalRepository registros;
     private final OperacaoViagemRepository operacoes;private final PosicaoExecucaoExcursaoRepository posicoes;
     private final EntityManager em;private final Clock clock;
+    // Estado de recuperação exclusivo das execuções de excursão; nunca compartilhar com viagens de turma.
+    private final FiltroGpsViagem filtroGps = new FiltroGpsViagem();
     public PosicaoExcursaoService(ExecucaoExcursaoRepository x,UsuarioRepository u,CredencialInscricaoExcursaoRepository c,
             InscricaoExcursaoRepository i,RegistroOperacionalRepository r,OperacaoViagemRepository o,PosicaoExecucaoExcursaoRepository p,EntityManager em,Clock clock){execucoes=x;usuarios=u;credenciais=c;inscricoes=i;registros=r;operacoes=o;posicoes=p;this.em=em;this.clock=clock;}
     private ResponseStatusException ausente(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Execução ou inscrição indisponível");}
@@ -41,6 +43,7 @@ public class PosicaoExcursaoService {
         dono(x, organizador);
         if(x.getEstado()!=EstadoExecucaoExcursao.EM_ANDAMENTO||e.getEstado()==EstadoExcursao.CANCELADA)throw new ResponseStatusException(HttpStatus.CONFLICT,"Execução encerrada");
         var p=posicoes.findById(id).orElseGet(PosicaoExecucaoExcursao::new);var amostra=RegrasGps.validar(d,p,x.getIniciadaEm(),clock);
+        filtroGps.exigirAceitavel(id,p,amostra);
         if(amostra.nova()){p.atualizar(id,amostra.dados(),amostra.recebida());posicoes.saveAndFlush(p);eventos.publishEvent(new EventosDeViagem.Gps(TipoOperacao.EXCURSAO,id));}
         return dto(x,p);
     }
@@ -62,5 +65,10 @@ public class PosicaoExcursaoService {
         String estado=RegrasGps.estado(x.getEstado()==EstadoExecucaoExcursao.EM_ANDAMENTO&&x.getExcursao().getEstado()!=EstadoExcursao.CANCELADA,p,clock);boolean atual="ATUALIZADA".equals(estado);
         return new PosicaoExcursaoDTO(x.getId(),estado,atual?p.getLatitude():null,atual?p.getLongitude():null,p==null?null:p.getObservadoEm(),p==null?null:p.getRecebidoEm(),atual?p.getPrecisao():null,atual?p.getVelocidade():null,10);
     }
-    @EventListener @Transactional public void encerramento(EventosDeViagem.Excursao evento){if("FINALIZADA".equals(evento.tipo())||"CANCELADA".equals(evento.tipo()))posicoes.findById(evento.id()).ifPresent(PosicaoExecucaoExcursao::limpar);}
+    @EventListener @Transactional public void encerramento(EventosDeViagem.Excursao evento){
+        if("FINALIZADA".equals(evento.tipo())||"CANCELADA".equals(evento.tipo())){
+            filtroGps.descartar(evento.id());
+            posicoes.findById(evento.id()).ifPresent(PosicaoExecucaoExcursao::limpar);
+        }
+    }
 }

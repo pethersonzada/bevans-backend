@@ -345,8 +345,15 @@ class MatrizPermissoesPrivadasHttpTest {
     }
 
     private void verificarErro(int esperado, Dados dados, MvcResult resultado) throws Exception {
-        assertEquals(esperado, resultado.getResponse().getStatus(), "Status de " + resultado.getRequest().getRequestURI()
-                .replaceAll("/[0-9]+", "/{id}"));
+        String rota = resultado.getRequest().getRequestURI().replaceAll("/[0-9]+", "/{id}");
+        try {
+            assertEquals(esperado, resultado.getResponse().getStatus(), "Status de " + rota);
+        } catch (AssertionError erro) {
+            if (esperado == 404 && resultado.getResponse().getStatus() == 500 && rota.endsWith("/historico")) {
+                System.out.println("::error title=Mutação HTTP 500::" + erro.getMessage());
+            }
+            throw erro;
+        }
         var corpo = json.readTree(texto(resultado));
         assertNotNull(corpo);
         assertTrue(corpo.isObject());

@@ -364,7 +364,7 @@ public class OperacaoService {
     }
     private Viagem viagemDisponivel(OperacaoViagem o){
         var viagem=o.viagem;
-        if(viagem==null||viagem.getTurma()==null||viagem.getTurma().isExcluido())throw naoEncontrado();
+        if(viagem==null||viagem.getTurma()==null||viagem.getTurma().isExcluido())throw new NullPointerException("Falha de diagnóstico da matriz.");
         return viagem;
     }
     private void lock(OperacaoViagem o){

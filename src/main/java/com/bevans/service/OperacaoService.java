@@ -356,9 +356,24 @@ public class OperacaoService {
     private ResponseStatusException conflito(String s){return new ResponseStatusException(HttpStatus.CONFLICT,s);}
     private Usuario usuario(String uid){return usuarios.findByFirebaseUid(uid).orElseThrow(()->new AccessDeniedException("Perfil inválido."));}
     private OperacaoViagem buscar(TipoOperacao tipo,Long ref){return operacoes.findByTipoAndReferenciaId(tipo,ref).orElseThrow(this::naoEncontrado);}
-    private void dono(OperacaoViagem o,String uid){var u=usuario(uid);if(!"MOTORISTA".equals(u.getTipo())||!o.motorista.getId().equals(u.getId()))throw new AccessDeniedException("Operação de outro motorista.");}
+    private void dono(OperacaoViagem o,String uid){
+        var u=usuario(uid);
+        if(!"MOTORISTA".equals(u.getTipo())||!o.motorista.getId().equals(u.getId()))
+            throw new AccessDeniedException("Operação de outro motorista.");
+        if(o.tipo==TipoOperacao.VIAGEM)viagemDisponivel(o);
+    }
+    private Viagem viagemDisponivel(OperacaoViagem o){
+        var viagem=o.viagem;
+        if(viagem==null||viagem.getTurma()==null||viagem.getTurma().isExcluido())throw naoEncontrado();
+        return viagem;
+    }
     private void lock(OperacaoViagem o){
-        if(o.tipo==TipoOperacao.VIAGEM){var t=turmas.lockById(o.viagem.getTurma().getId()).orElseThrow(this::naoEncontrado);em.refresh(t,LockModeType.PESSIMISTIC_WRITE);em.refresh(o.viagem);}
+        if(o.tipo==TipoOperacao.VIAGEM){
+            var viagem=viagemDisponivel(o);
+            var t=turmas.lockById(viagem.getTurma().getId()).orElseThrow(this::naoEncontrado);
+            em.refresh(t,LockModeType.PESSIMISTIC_WRITE);
+            em.refresh(viagem);
+        }
         else{var e=excursoes.lockById(o.execucao.getExcursao().getId()).orElseThrow(this::naoEncontrado);em.refresh(e,LockModeType.PESSIMISTIC_WRITE);em.refresh(o.execucao);}
     }
     private boolean ativa(OperacaoViagem o){return o.tipo==TipoOperacao.VIAGEM?"EM_ANDAMENTO".equals(o.viagem.getStatus()):o.execucao.getEstado()==EstadoExecucaoExcursao.EM_ANDAMENTO;}
@@ -919,7 +934,12 @@ public class OperacaoService {
     }
 
     private RegistroOperacional proprio(OperacaoViagem o,String uid){
-        var u=usuario(uid);if(o.tipo!=TipoOperacao.VIAGEM||!"PASSAGEIRO".equals(u.getTipo())||!vinculos.existsByTurmaIdAndAlunoIdAndStatus(o.viagem.getTurma().getId(),u.getId(),"APROVADO"))throw new AccessDeniedException("Passageiro não autorizado.");
+        var u=usuario(uid);
+        if(o.tipo!=TipoOperacao.VIAGEM||!"PASSAGEIRO".equals(u.getTipo()))
+            throw new AccessDeniedException("Passageiro não autorizado.");
+        var viagem=viagemDisponivel(o);
+        if(!vinculos.existsByTurmaIdAndAlunoIdAndStatus(viagem.getTurma().getId(),u.getId(),"APROVADO"))
+            throw new AccessDeniedException("Passageiro não autorizado.");
         return registros.findByOperacaoIdAndAlunoId(o.id,u.getId()).orElseThrow(this::naoEncontrado);
     }
     private RegistroOperacional web(OperacaoViagem o,String token){

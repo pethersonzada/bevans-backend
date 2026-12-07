@@ -73,6 +73,77 @@ class OperacaoIntegrationTest {
     private OperacaoDTO.Alteracao estado(EstadoOperacional e,long versao){return new OperacaoDTO.Alteracao(e,false,versao,null);}
     private void distribuir(){for(int i=0;i<1000;i++){Long id=reservas.reservar();if(id==null)break;notificacoes.distribuir(id);} }
 
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate exclusaoJdbc;
+    @Test void exclusaoCancelaCompromissosEConservaHistoricoConcluido(){
+        var c=cenario();long turma=c.turma().getId();String dono=c.dono().getFirebaseUid();
+        var codigo=turmaService.regenerarCodigoConvite(turma).getCodigoConvite();
+        var id=iniciar(c,"VOLTA");
+        assertThrows(com.bevans.exception.TurmaComRotaAtivaException.class,()->turmaService.deletarTurma(turma));
+        assertEquals(codigo,turmas.findById(turma).orElseThrow().getCodigoConvite());
+        var reg=service.painel(TipoOperacao.VIAGEM,id,dono).registros().getFirst();
+        service.alterarDono(TipoOperacao.VIAGEM,id,reg.id(),dono,estado(EstadoOperacional.NAO_EMBARCOU,reg.versao()));
+        viagens.encerrarRota(turma);
+        var hoje=LocalDate.now(clock);
+        // Presença vinculada ao histórico e outra futura, ainda não executada.
+        var p=presencas.findByUsuarioIdAndTurmaIdAndData(c.aluno().getId(),turma,hoje).orElseThrow();
+        p.setViagem(viagemRepo.findById(id).orElseThrow());presencas.saveAndFlush(p);
+        var futura=new Presenca();futura.setTurma(c.turma());futura.setUsuario(c.aluno());
+        futura.setData(hoje.plusDays(1));futura.setStatus("AMBOS");futura=presencas.saveAndFlush(futura);
+        long futuraId=futura.getId();
+        var naoParticipou=usuario("PASSAGEIRO");
+        var vinculo=new AlunoTurma();vinculo.setTurma(c.turma());vinculo.setAluno(naoParticipou);vinculo.setStatus("APROVADO");
+        vinculos.saveAndFlush(vinculo);
+        var novo=usuario("PASSAGEIRO");
+        turmaService.solicitarEntradaPorCodigo(novo.getId(),codigo);
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(turma,"Rota","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8,-35,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),LocalTime.of(23,0)));
+        publicas.publicar(rota.id(),c.dono().getId(),true);
+        var pedido=embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(hoje.plusDays(1),"IDA",null,"Pin",-8.12,-35.12,true,null));
+        embarques.analisar(pedido.id(),c.dono().getId(),StatusEmbarque.APROVADO);
+        var pendente=embarques.solicitar(rota.id(),novo.getId(),new EmbarqueRequest(hoje.plusDays(1),"IDA",null,"Pin",-8.13,-35.13,true,null));
+        var outra=cenario();
+        turmaService.deletarTurma(turma);
+        assertTrue(turmas.findById(turma).isEmpty());
+        assertEquals(Boolean.TRUE,exclusaoJdbc.queryForObject("select excluido from turmas where id=?",Boolean.class,turma));
+        assertNull(exclusaoJdbc.queryForObject("select codigo_convite from turmas where id=?",String.class,turma));
+        assertEquals("NAO_VOU",exclusaoJdbc.queryForObject("select status from presencas where id=?",String.class,futuraId));
+        assertNotEquals("NAO_VOU",exclusaoJdbc.queryForObject("select status from presencas where id=?",String.class,p.getId()));
+        for(var pid:List.of(pedido.id(),pendente.id()))
+            assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pid));
+        assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from aluno_turma where turma_id=? and aluno_id=?",String.class,turma,novo.getId()));
+        assertEquals(Boolean.FALSE,exclusaoJdbc.queryForObject("select publicada from rotas_publicas where id=?",Boolean.class,rota.id()));
+        assertTrue(turmas.findById(outra.turma().getId()).isPresent());
+        assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.deletarTurma(turma));
+        assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.solicitarEntradaPorCodigo(novo.getId(),codigo));
+        assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->viagens.iniciarRota(turma,"IDA"));
+        var h=turmaService.historicoConcluido(turma,dono,null);
+        assertEquals(List.of(id),h.stream().map(ViagemRepository.HistoricoConcluido::getViagemId).toList());
+        assertEquals("FINALIZADA",h.getFirst().getStatus());assertNotNull(h.getFirst().getDataCriacao());
+        assertNull(h.getFirst().getEstadoPassageiro());
+        assertEquals("NAO_EMBARCOU",turmaService.historicoConcluido(turma,c.aluno().getFirebaseUid(),null).getFirst().getEstadoPassageiro());
+        assertTrue(turmaService.historicoConcluido(turma,dono,id).isEmpty());
+        for(var intruso:List.of(naoParticipou,novo,outra.dono(),outra.aluno()))
+            assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.historicoConcluido(turma,intruso.getFirebaseUid(),null));
+    }
+
+    @Test void exclusaoEInicioConcorrentesSerializamNoMesmoLock() throws Exception {
+        var c=cenario();long turma=c.turma().getId();
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var prontos=new CountDownLatch(2);var largada=new CountDownLatch(1);
+            var inicio=pool.submit(()->{prontos.countDown();largada.await();
+                try{viagens.iniciarRota(turma,"IDA");return true;}
+                catch(com.bevans.exception.RecursoNaoEncontradoException ex){return false;}});
+            var exclusao=pool.submit(()->{prontos.countDown();largada.await();
+                try{turmaService.deletarTurma(turma);return true;}
+                catch(com.bevans.exception.TurmaComRotaAtivaException ex){return false;}});
+            try{assertTrue(prontos.await(10,TimeUnit.SECONDS));}finally{largada.countDown();}
+            boolean iniciou=inicio.get(30,TimeUnit.SECONDS),excluiu=exclusao.get(30,TimeUnit.SECONDS);
+            assertNotEquals(iniciou,excluiu);
+            assertEquals(iniciou,viagemRepo.existsByTurmaIdAndStatus(turma,"EM_ANDAMENTO"));
+            assertEquals(excluiu,turmas.findById(turma).isEmpty());
+        }
+    }
+
     @Test void conclusaoParadasPersisteERevertePrefixoComAutorizacaoERevisao(){
         var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
         var snap=service.snapshotViagem(id,uid);var p=snap.roteiro().get(1);var q=snap.roteiro().get(2);

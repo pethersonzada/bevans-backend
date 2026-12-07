@@ -11,6 +11,8 @@ public interface RotaPublicaRepository extends JpaRepository<RotaPublica,Long>, 
     @Override
     @EntityGraph(attributePaths={"turma","turma.motorista"})
     Page<RotaPublica> findAll(Specification<RotaPublica> filtro,Pageable pagina);
+    @org.springframework.data.jpa.repository.Query(value="select turma_id from rotas_publicas where id=:id",nativeQuery=true)
+    Optional<Long> turmaIdEscalar(@org.springframework.data.repository.query.Param("id") Long id);
     Optional<RotaPublica> findByTurmaId(Long turmaId);
     List<RotaPublica> findByTurmaMotoristaId(Long motoristaId);
 

@@ -86,11 +86,25 @@ public class AccessPolicy {
                 && isMotorista() && own(turma.getMotorista().getId());
     }
 
+    public static final String TURMA_INDISPONIVEL = AccessPolicy.class.getName()+".turmaIndisponivel";
+
+    // A autorização continua falsa. Somente o código HTTP da negação muda
+    // para uma identidade que já possuía acesso à turma agora excluída.
+    private void marcarIndisponivel() {
+        var request=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if(request!=null)request.setAttribute(TURMA_INDISPONIVEL,Boolean.TRUE,
+                org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+    }
+
     public boolean driverOfTurma(Long turmaId) {
-        if (!isMotorista() || turmaId == null) return false;
-        return turmas.findById(turmaId).map(t -> !t.isExcluido()
-                && t.getMotorista() != null
-                && own(t.getMotorista().getId())).orElse(false);
+        Usuario u=usuario();
+        if (u==null||!"MOTORISTA".equals(u.getTipo())||turmaId==null) return false;
+        var turma=turmas.findById(turmaId);
+        if(turma.isEmpty()||turma.get().isExcluido()){
+            if(turmas.excluidaDoMotorista(turmaId,u.getId()))marcarIndisponivel();
+            return false;
+        }
+        return turma.get().getMotorista()!=null&&Objects.equals(u.getId(),turma.get().getMotorista().getId());
     }
 
     public boolean driverOfVinculo(Long vinculoId) {
@@ -103,12 +117,12 @@ public class AccessPolicy {
     public boolean canReadTurma(Long turmaId) {
         if (driverOfTurma(turmaId)) return true;
         Usuario u = usuario();
-        return u != null && turmaId != null
-                && turmas.findById(turmaId)
-                    .filter(t -> !t.isExcluido())
-                    .isPresent()
-                && vinculos.existsByTurmaIdAndAlunoIdAndStatus(
-                    turmaId, u.getId(), "APROVADO");
+        if(u==null||turmaId==null)return false;
+        if(turmas.findById(turmaId).filter(t->!t.isExcluido()).isEmpty()){
+            if(turmas.excluidaDoParticipante(turmaId,u.getId()))marcarIndisponivel();
+            return false;
+        }
+        return vinculos.existsByTurmaIdAndAlunoIdAndStatus(turmaId,u.getId(),"APROVADO");
     }
 
     public boolean ownAddress(Long enderecoId) {

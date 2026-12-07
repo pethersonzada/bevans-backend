@@ -147,7 +147,7 @@ public class EmbarqueService {
     public List<EmbarqueDTO> minhas(Long alunoId) {return pedidos.findByAlunoIdOrderByIdDesc(alunoId).stream().map(this::dto).toList();}
     @Transactional(readOnly=true)
     public List<EmbarqueDTO> daRota(Long rotaId,Long motorista,LocalDate data,String sentido) {
-        RotaPublica r=rotas.findById(rotaId).orElseThrow(this::ausente);dono(r,motorista);
+        RotaPublica r=rotas.findById(rotaId).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::ausente);dono(r,motorista);
         if(data==null||(!"IDA".equals(sentido)&&!"VOLTA".equals(sentido)))throw new IllegalArgumentException("Informe data e sentido.");
         return pedidos.findByRotaIdAndDataOperacaoAndSentidoOrderByIdAsc(rotaId,data,sentido).stream().map(this::dto).toList();
     }

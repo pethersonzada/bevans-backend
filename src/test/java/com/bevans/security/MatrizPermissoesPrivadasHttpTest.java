@@ -254,6 +254,43 @@ class MatrizPermissoesPrivadasHttpTest {
         assertEquals("Operação ou passageiro não encontrado.", json.readTree(texto(resposta)).path("mensagem").asText());
     }
 
+
+    @Test
+    void exclusaoHttpMantemNegacoesESeparaHistoricoSomenteLeitura() throws Exception {
+        var dados=cenario(new Celula(Acao.HISTORICO,Papel.DONO,Situacao.NORMAL));
+        var excluir=request(HttpMethod.DELETE,"/turmas/{id}",dados.turma());
+        verificarErro(403,dados,executar(excluir,dados.outroMotorista()));
+        verificarErro(409,dados,executar(excluir,dados.dono()));
+        transacao.executeWithoutResult(s->{
+            var op=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,dados.viagem()).orElseThrow();
+            for(var reg:registros.findByOperacaoIdOrderByOrdemAscIdAsc(op.id))reg.estado=EstadoOperacional.NAO_EMBARCOU;
+        });
+        ciclo.encerrarRota(dados.turma());
+        assertEquals(200,executar(excluir,dados.dono()).getResponse().getStatus());
+        verificarErro(404,dados,executar(excluir,dados.dono()));
+        verificarErro(403,dados,executar(excluir,dados.outroMotorista()));
+        for(var ator:List.of(dados.dono(),dados.aprovado())){
+            var status=executar(request(HttpMethod.GET,"/rota/status-atual").param("turmaId",dados.turma().toString()),ator);
+            verificarErro(404,dados,status);
+            assertEquals("Recurso indisponível.",json.readTree(texto(status)).path("mensagem").asText());
+            var h=executar(request(HttpMethod.GET,"/turmas/{id}/historico",dados.turma()),ator);
+            assertEquals(200,h.getResponse().getStatus());
+            var corpo=json.readTree(texto(h));
+            assertEquals(1,corpo.size());assertEquals(dados.viagem().longValue(),corpo.get(0).path("viagemId").asLong());
+            assertEquals("FINALIZADA",corpo.get(0).path("status").asText());
+            conferirPrivacidade(corpo,List.of(dados.outroMotorista(),dados.aprovadoFora(),dados.pendente(),dados.recusado()));
+        }
+        for(var ator:List.of(dados.outroMotorista(),dados.aprovadoFora(),dados.pendente(),dados.recusado()))
+            verificarErro(404,dados,executar(request(HttpMethod.GET,"/turmas/{id}/historico",dados.turma()),ator));
+        verificarErro(401,dados,executar(request(HttpMethod.GET,"/turmas/{id}/historico",dados.turma()),null));
+        verificarErro(404,dados,executar(request(HttpMethod.POST,"/rota/confirmar")
+            .param("turmaId",dados.turma().toString()).param("usuarioId",dados.aprovado().id().toString()).param("status","NAO_VOU"),dados.aprovado()));
+        verificarErro(404,dados,executar(request(HttpMethod.GET,"/rota/minha-confirmacao")
+            .param("turmaId",dados.turma().toString()).param("usuarioId",dados.aprovado().id().toString()),dados.aprovado()));
+        // O contrato operacional anterior permanece fechado, inclusive ao dono.
+        verificarErro(404,dados,executar(requisicao(new Celula(Acao.HISTORICO,Papel.DONO,Situacao.NORMAL),dados,dados.aprovado().id()),dados.dono()));
+    }
+
     private static MockHttpServletRequestBuilder encerramento(Long turma, long viagem) {
         return request(HttpMethod.POST, "/rota/encerrar")
                 .param("turmaId", turma.toString()).param("viagemId", Long.toString(viagem));

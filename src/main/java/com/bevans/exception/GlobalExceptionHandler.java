@@ -52,6 +52,8 @@ public class GlobalExceptionHandler {
             AccessDeniedException ex,
             WebRequest request
     ) {
+        if(Boolean.TRUE.equals(request.getAttribute(com.bevans.security.AccessPolicy.TURMA_INDISPONIVEL,WebRequest.SCOPE_REQUEST)))
+            return resposta(HttpStatus.NOT_FOUND,"Recurso indisponível.",request);
         return resposta(
                 HttpStatus.FORBIDDEN,
                 "Acesso negado ao recurso.",

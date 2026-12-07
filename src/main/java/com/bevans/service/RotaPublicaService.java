@@ -48,7 +48,7 @@ public class RotaPublicaService {
             throw new SolicitacaoConflictException("A rota não pode ser alterada durante viagem ativa.");
     }
     private RotaPublica lockRota(Long id,Long motoristaId) {
-        RotaPublica r=rotas.findById(id).orElseThrow(this::naoEncontrada);
+        RotaPublica r=rotas.findById(id).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::naoEncontrada);
         Turma t=lockTurma(r.getTurma().getId());dono(t,motoristaId);
         em.refresh(r);antesDaPartida(t.getId());return r;
     }
@@ -144,7 +144,7 @@ public class RotaPublicaService {
         if(antes.modo()!=depois.modo()||!Objects.equals(antes.origemNome(),depois.origemNome())||!Objects.equals(antes.origemLatitude(),depois.origemLatitude())||!Objects.equals(antes.origemLongitude(),depois.origemLongitude())||!Objects.equals(antes.destinoNome(),depois.destinoNome())||!Objects.equals(antes.destinoLatitude(),depois.destinoLatitude())||!Objects.equals(antes.destinoLongitude(),depois.destinoLongitude())||!antes.paradas().stream().map(p->List.of(p.id(),p.nome(),p.latitude(),p.longitude())).toList().equals(depois.paradas().stream().map(p->List.of(p.id(),p.nome(),p.latitude(),p.longitude())).toList()))avisos.turma(r.getTurma().getId(),"ROTA_PUBLICA",r.getId(),"TRAJETO_ALTERADO");
     }
     @Transactional(readOnly=true)
-    public RotaPublicaDTO consultar(Long id) {return dto(rotas.findById(id).orElseThrow(this::naoEncontrada));}
+    public RotaPublicaDTO consultar(Long id) {return dto(rotas.findById(id).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::naoEncontrada));}
     @Transactional(readOnly=true)
     public List<RotaPublicaDTO> minhas(Long motoristaId) {
         var lista = rotas.findByTurmaMotoristaId(motoristaId);
@@ -178,7 +178,7 @@ public class RotaPublicaService {
     }
     @Transactional
     public SolicitacaoVagaDTO solicitar(Long rotaId,Long alunoId) {
-        RotaPublica r=rotas.findById(rotaId).orElseThrow(this::naoEncontrada);
+        RotaPublica r=rotas.findById(rotaId).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::naoEncontrada);
         Turma t=lockTurma(r.getTurma().getId());em.refresh(r);
         if(!r.getPublicada() || !r.getAtiva())throw naoEncontrada();antesDaPartida(t.getId());
         Usuario aluno=usuarios.findById(alunoId).orElseThrow(()->new AccessDeniedException("Sessão inválida."));

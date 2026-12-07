@@ -1694,4 +1694,150 @@ class OperacaoIntegrationTest {
         try{assertEquals(9,contextoProximidade.alertas(op.id).size());assertTrue(estatisticas.getPrepareStatementCount()<=6,"Consultas devem ser limitadas, não uma por passageiro: "+estatisticas.getPrepareStatementCount());}
         finally{estatisticas.setStatisticsEnabled(false);}
     }
+
+    private record CenarioGpsExcursao(Long excursao,Long execucao,String dono,String token) {}
+    private CenarioGpsExcursao gpsExcursaoAtiva(){
+        String dono=usuario("MOTORISTA").getFirebaseUid();
+        var e=excursoes.criar(dono,new ExcursaoRequest("GPS","Destino",-8.3,-35.3,"Origem",-8.0,-35.0,
+                clock.instant().plusSeconds(86400),null,12,null));
+        e=excursoes.publicar(e.id(),dono,e.versao());
+        var convite=convites.emitir(e.id(),dono,clock.instant().plusSeconds(3600));
+        String token=inscricoes.emitirCredencial(convite.token()).token();
+        var i=inscricoes.solicitar(convite.token(),token,new InscricaoExcursaoRequest("GPS",
+                UUID.randomUUID()+"@test.invalid",null,"Pin",-8.1,-35.1,true,true));
+        inscricoes.confirmar(e.id(),i.id(),dono);
+        var x=execucoes.iniciar(e.id(),dono,"IDA",false);
+        return new CenarioGpsExcursao(e.id(),x.id(),dono,token);
+    }
+    private void avancarGpsExcursao(long segundos){((Relogio)clock).agora=clock.instant().plusSeconds(segundos);}
+    private PosicaoRequest fixExcursao(String id,double latitude,double precisao,Double velocidade){
+        return new PosicaoRequest(id,latitude,-35.1,clock.instant(),precisao,velocidade);
+    }
+    private void rejeitarGpsExcursao(int codigo,CenarioGpsExcursao c,PosicaoRequest d){
+        assertEquals(codigo,assertThrows(ResponseStatusException.class,
+                ()->gpsExcursao.enviar(c.execucao(),c.dono(),d)).getStatusCode().value());
+    }
+    private void eventosGpsExcursao(CenarioGpsExcursao c,int quantidade){
+        org.mockito.Mockito.verify(streams,org.mockito.Mockito.times(quantidade))
+                .gpsConfirmado(new EventosDeViagem.Gps(TipoOperacao.EXCURSAO,c.execucao()));
+    }
+
+    @Test void gpsExcursaoValidaFisicaTempoFrequenciaEConservaUltimaAmostra(){
+        var c=gpsExcursaoAtiva();
+        rejeitarGpsExcursao(422,c,fixExcursao("imprecisa",-8.1,65.01,null));
+        rejeitarGpsExcursao(422,c,fixExcursao("rapida",-8.1,5,50.01));
+        assertTrue(posicoesExcursao.findById(c.execucao()).isEmpty());
+        eventosGpsExcursao(c,0);
+        assertThrows(IllegalArgumentException.class,()->gpsExcursao.enviar(c.execucao(),c.dono(),
+                fixExcursao("coordenada",91,5,null)));
+        assertThrows(IllegalArgumentException.class,()->gpsExcursao.enviar(c.execucao(),c.dono(),
+                new PosicaoRequest("antiga",-8.1,-35.1,clock.instant().minusSeconds(31),5.0,null)));
+        assertThrows(IllegalArgumentException.class,()->gpsExcursao.enviar(c.execucao(),c.dono(),
+                new PosicaoRequest("futura",-8.1,-35.1,clock.instant().plusSeconds(6),5.0,null)));
+        var a=fixExcursao("a",-8.1,5,0.0);
+        var original=gpsExcursao.enviar(c.execucao(),c.dono(),a);
+        assertEquals(original.recebidoEm(),gpsExcursao.enviar(c.execucao(),c.dono(),a).recebidoEm());
+        eventosGpsExcursao(c,1);
+        avancarGpsExcursao(5);
+        var b=fixExcursao("b",-8.099,65,22.0);
+        var aceita=gpsExcursao.enviar(c.execucao(),c.dono(),b);
+        avancarGpsExcursao(1);
+        rejeitarGpsExcursao(409,c,new PosicaoRequest("fora-ordem",-8.099,-35.1,
+                b.observadoEm().minusSeconds(1),5.0,null));
+        rejeitarGpsExcursao(429,c,fixExcursao("frequente",-8.099,5,null));
+        rejeitarGpsExcursao(409,c,new PosicaoRequest("b",-8.0,-35.1,b.observadoEm(),65.0,22.0));
+        avancarGpsExcursao(4);
+        rejeitarGpsExcursao(422,c,fixExcursao("salto",-8.0,5,0.0));
+        avancarGpsExcursao(5);
+        rejeitarGpsExcursao(422,c,fixExcursao("salto2",-8.0001,5,null));
+        var salvo=posicoesExcursao.findById(c.execucao()).orElseThrow();
+        assertEquals("b",salvo.getAmostraId());assertEquals(aceita.recebidoEm(),salvo.getRecebidoEm());
+        assertEquals(-8.099,gpsExcursao.consultarParticipante(c.execucao(),c.token()).latitude());
+        eventosGpsExcursao(c,2);
+    }
+
+    @Test void gpsExcursaoRetomaLacunaComDuasAmostrasSemReplayOuPublicacaoPrematura(){
+        var c=gpsExcursaoAtiva();
+        var a=fixExcursao("a",-8.1,5,null);var aceita=gpsExcursao.enviar(c.execucao(),c.dono(),a);
+        avancarGpsExcursao(31);
+        assertEquals("DESATUALIZADA",gpsExcursao.enviar(c.execucao(),c.dono(),a).estado());
+        var primeiro=fixExcursao("candidato",-8.0,5,null);
+        rejeitarGpsExcursao(422,c,primeiro);
+        avancarGpsExcursao(1);
+        rejeitarGpsExcursao(429,c,fixExcursao("cedo",-8.0,5,null));
+        avancarGpsExcursao(4);
+        rejeitarGpsExcursao(422,c,primeiro);
+        rejeitarGpsExcursao(409,c,new PosicaoRequest("candidato",-8.01,-35.1,primeiro.observadoEm(),5.0,null));
+        rejeitarGpsExcursao(422,c,fixExcursao("degradada",-8.0,36,null));
+        var consulta=gpsExcursao.consultarParticipante(c.execucao(),c.token());
+        assertEquals("DESATUALIZADA",consulta.estado());assertNull(consulta.latitude());assertNull(consulta.longitude());
+        assertEquals(aceita.recebidoEm(),consulta.recebidoEm());
+        assertEquals("a",posicoesExcursao.findById(c.execucao()).orElseThrow().getAmostraId());eventosGpsExcursao(c,1);
+        avancarGpsExcursao(5);
+        rejeitarGpsExcursao(422,c,fixExcursao("nova-ancora",-8.0,5,null));
+        avancarGpsExcursao(5);
+        gpsExcursao.enviar(c.execucao(),c.dono(),fixExcursao("confirmada",-8.0001,5,null));
+        assertEquals("confirmada",posicoesExcursao.findById(c.execucao()).orElseThrow().getAmostraId());
+        assertEquals(-8.0001,gpsExcursao.consultarParticipante(c.execucao(),c.token()).latitude());eventosGpsExcursao(c,2);
+    }
+
+    @Test void gpsExcursaoIsolaCandidatosAutorizacaoEViagemPrivada(){
+        var a=gpsExcursaoAtiva();var b=gpsExcursaoAtiva();var privada=cenario();
+        long viagem=iniciar(privada,"IDA");String motorista=privada.dono().getFirebaseUid();
+        var inicial=fixExcursao("a",-8.1,5,null);
+        gpsExcursao.enviar(a.execucao(),a.dono(),inicial);gpsExcursao.enviar(b.execucao(),b.dono(),inicial);
+        gpsViagem.enviar(viagem,motorista,inicial);
+        avancarGpsExcursao(31);
+        var candidato=fixExcursao("candidato",-8.0,5,null);
+        assertThrows(AccessDeniedException.class,()->gpsExcursao.enviar(a.execucao(),b.dono(),candidato));
+        assertThrows(AccessDeniedException.class,()->gpsExcursao.enviar(a.execucao(),privada.aluno().getFirebaseUid(),candidato));
+        assertThrows(AccessDeniedException.class,()->gpsExcursao.consultar(a.execucao(),b.dono()));
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->gpsExcursao.consultarParticipante(a.execucao(),b.token())).getStatusCode().value());
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->gpsExcursao.enviar(Long.MAX_VALUE,a.dono(),candidato)).getStatusCode().value());
+        rejeitarGpsExcursao(422,a,candidato);
+        avancarGpsExcursao(5);
+        var confirmacao=fixExcursao("confirmacao",-8.0001,5,null);
+        rejeitarGpsExcursao(422,b,confirmacao);
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->gpsViagem.enviar(viagem,motorista,confirmacao)).getStatusCode().value());
+        gpsExcursao.enviar(a.execucao(),a.dono(),confirmacao);
+        assertNull(gpsExcursao.consultar(b.execucao(),b.dono()).latitude());
+        assertNull(gpsViagem.consultar(viagem,motorista).latitude());
+        assertEquals("a",posicoesExcursao.findById(b.execucao()).orElseThrow().getAmostraId());
+        eventosGpsExcursao(a,2);eventosGpsExcursao(b,1);
+        avancarGpsExcursao(5);
+        var outra=fixExcursao("outra",-8.0002,5,null);
+        gpsExcursao.enviar(b.execucao(),b.dono(),outra);gpsViagem.enviar(viagem,motorista,outra);
+        assertEquals(-8.0001,gpsExcursao.consultar(a.execucao(),a.dono()).latitude());
+        assertEquals(-8.0002,gpsExcursao.consultar(b.execucao(),b.dono()).latitude());
+        assertEquals(-8.0002,gpsViagem.consultar(viagem,motorista).latitude());
+    }
+
+    @Test void gpsExcursaoPublicacoesConcorrentesESaidaNaoRessuscitamPosicao() throws Exception {
+        var c=gpsExcursaoAtiva();var pool=Executors.newFixedThreadPool(2);
+        try{
+            var inicio=new CountDownLatch(1);
+            Callable<Integer> publicar=()->{inicio.await();try{
+                gpsExcursao.enviar(c.execucao(),c.dono(),fixExcursao(UUID.randomUUID().toString(),-8.1,5,null));return 200;
+            }catch(ResponseStatusException e){return e.getStatusCode().value();}};
+            var a=pool.submit(publicar);var b=pool.submit(publicar);inicio.countDown();
+            var codigos=List.of(a.get(20,TimeUnit.SECONDS),b.get(20,TimeUnit.SECONDS));
+            assertEquals(1,codigos.stream().filter(i->i==200).count());assertTrue(codigos.contains(409));
+            eventosGpsExcursao(c,1);
+            var r=service.painel(TipoOperacao.EXCURSAO,c.execucao(),c.dono()).registros().getFirst();
+            service.alterarDono(TipoOperacao.EXCURSAO,c.execucao(),r.id(),c.dono(),estado(EstadoOperacional.NAO_EMBARCOU,r.versao()));
+            avancarGpsExcursao(5);
+            var fim=new CountDownLatch(1);
+            var envio=pool.submit(()->{fim.await();try{
+                gpsExcursao.enviar(c.execucao(),c.dono(),fixExcursao("final",-8.0999,5,null));return 200;
+            }catch(ResponseStatusException e){return e.getStatusCode().value();}});
+            var encerramento=pool.submit(()->{fim.await();return execucoes.finalizar(c.excursao(),c.execucao(),c.dono());});
+            int resultado=envio.get(20,TimeUnit.SECONDS);assertTrue(resultado==200||resultado==409);
+            encerramento.get(20,TimeUnit.SECONDS);
+            var dto=gpsExcursao.consultarParticipante(c.execucao(),c.token());
+            assertEquals("FINALIZADA",dto.estado());assertNull(dto.latitude());assertNull(dto.longitude());
+            assertNull(posicoesExcursao.findById(c.execucao()).orElseThrow().getLatitude());
+            rejeitarGpsExcursao(409,c,fixExcursao("apos-fim",-8.1,5,null));
+            eventosGpsExcursao(c,resultado==200?2:1);
+        }finally{pool.shutdownNow();}
+    }
 }

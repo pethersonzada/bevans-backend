@@ -27,6 +27,7 @@ public class MapboxGateway {
     private final HttpClient http;
     private final Clock clock;
     private final NavigationRouteCache cache;
+    private final NavigationDistributedLease lease;
     private final String token;
     private final boolean habilitado;
     private final ObjectMapper json = new ObjectMapper();
@@ -48,18 +49,22 @@ public class MapboxGateway {
     @org.springframework.beans.factory.annotation.Autowired
     public MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,
         @Value("${APP_MAPBOX_NAVIGATION_GATEWAY_ENABLED:false}") boolean habilitado,
-        @Value("${APP_MAPBOX_DIRECTIONS_TOKEN:${APP_MAPBOX_MATRIX_TOKEN:}}") String token,Clock clock){
+        @Value("${APP_MAPBOX_DIRECTIONS_TOKEN:${APP_MAPBOX_MATRIX_TOKEN:}}") String token,Clock clock,NavigationDistributedLease lease){
         this(operacoes,orcamento,habilitado,token,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
-            .followRedirects(HttpClient.Redirect.NEVER).build(),clock);
+            .followRedirects(HttpClient.Redirect.NEVER).build(),clock,lease);
     }
     public MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token){
-        this(operacoes,orcamento,habilitado,token,Clock.systemUTC());
+        this(operacoes,orcamento,habilitado,token,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build(),Clock.systemUTC(),null);
     }
     MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http){
         this(operacoes,orcamento,habilitado,token,http,Clock.systemUTC());
     }
     MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http,Clock clock){
-        this.operacoes=operacoes;this.orcamento=orcamento;this.habilitado=habilitado;this.token=token.trim();this.http=http;this.clock=clock;this.cache=new NavigationRouteCache(clock);
+        this(operacoes,orcamento,habilitado,token,http,clock,null);
+    }
+    MapboxGateway(OperacaoService operacoes,OrcamentoMatrizViaria orcamento,boolean habilitado,String token,HttpClient http,Clock clock,NavigationDistributedLease lease){
+        this.operacoes=operacoes;this.orcamento=orcamento;this.habilitado=habilitado;this.token=token.trim();this.http=http;this.clock=clock;this.cache=new NavigationRouteCache(clock);this.lease=lease;
     }
     private static Resultado local(String codigo,long revisao,Long consultas,long espera){
         return new Resultado("LOCAL",codigo,revisao,consultas,espera,null);
@@ -113,16 +118,37 @@ public class MapboxGateway {
                 var salvo=cache.obter(chave,pontoOrigem);
                 if(salvo!=null)return new Resultado(salvo.estado(),salvo.codigo(),salvo.revisao(),salvo.consultasDirections(),
                     salvo.retryAfterSegundos(),salvo.dados(),salvo.origemUsada(),salvo.motivoFallback(),"CACHE",salvo.origemEfetiva());
+                NavigationDistributedLease.Ticket ticket=null;
+                boolean removerRecibo=false;
                 try{
+                    if(lease!=null){
+                        var aquisicao=lease.adquirir(viagem,requestId,
+                            NavigationDistributedLease.fingerprint(viagem,revisao,inicio,fim,tentativa,requestId,p));
+                        if(aquisicao.estado()==NavigationDistributedLease.Estado.EM_CURSO)return emCurso(revisao);
+                        if(aquisicao.estado()==NavigationDistributedLease.Estado.REPLAY_INDISPONIVEL)
+                            return local("ReplayIndisponivel",revisao,null,15);
+                        ticket=aquisicao.ticket();
+                    }
+                    var ticketAtual=ticket;
                     var r=executar(viagem,revisao,tentativa,p.heading(),
-                        ()->operacoes.reservarMapboxPreparado(viagem,uid,revisao,p));
+                        ()->{
+                            if(lease!=null&&!lease.vigente(ticketAtual))
+                                throw new OrcamentoMatrizViaria.Indisponivel("EmCurso",15);
+                            return operacoes.reservarMapboxPreparado(viagem,uid,revisao,p);
+                        });
+                    // Se a posse expirou, a resposta não pode contaminar cache.
+                    if(lease!=null&&!lease.vigente(ticket))return local("ReplayIndisponivel",revisao,null,15);
+                    removerRecibo=!"VIARIA".equals(r.estado());
                     r=metadados(r,p,"VIARIA".equals(r.estado())?"MAPBOX":null,false);
                     cache.guardar(chave,r);
                     return r;
                 }catch(OrcamentoMatrizViaria.Indisponivel ex){
+                    removerRecibo=true;
                     return metadados(local(ex.codigo(),revisao,null,ex.espera()),p,null,false);
                 }catch(org.springframework.dao.DataAccessException ex){
                     return metadados(local("ContadorIndisponivel",revisao,null,30),p,null,false);
+                }finally{
+                    if(lease!=null&&ticket!=null)lease.liberar(ticket,removerRecibo);
                 }
             });
             // Cache interno preserva proveniência mesmo quando preenchido por

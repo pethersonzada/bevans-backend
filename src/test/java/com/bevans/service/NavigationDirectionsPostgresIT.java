@@ -67,6 +67,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private volatile CompletableFuture<Void> liberarHttp=CompletableFuture.completedFuture(null);
     private volatile CountDownLatch todosNoFluxoHttp=new CountDownLatch(0);
     private MockMvc mvc;
+    private HttpClient httpTeste;
     private record ViagemTeste(Long id,String uid,Cenario c){}
     private record Resposta(int status,String retry,String cacheControl,JsonNode corpo){
         String campo(String nome){return corpo.path(nome).asText(null);}
@@ -77,6 +78,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private void preparar(int dia){
         ((Relogio)clock).agora=Instant.parse("2027-01-%02dT15:00:00Z".formatted(dia));
         var http=mock(HttpClient.class);
+        httpTeste=http;
         when(http.sendAsync(any(HttpRequest.class),org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
             .thenAnswer(inv->{
                 HttpRequest req=inv.getArgument(0);
@@ -361,6 +363,58 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         statusMapbox.set(200);
         var retry=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
         viaria(retry);assertEquals(2,requests.size(),"Falha não pode prender o requestId nem entrar no cache");
+    }
+
+    @Test void duasInstanciasCompartilhamLeaseEReciboSemPersistirRota() throws Exception {
+        preparar(30);var v=viagem(false);var id=UUID.randomUUID();
+        var leaseA=new NavigationDistributedLease(jdbc,true);
+        var leaseB=new NavigationDistributedLease(jdbc,true);
+        var a=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,leaseA);
+        var b=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,leaseB);
+        liberarHttp=new CompletableFuture<>();
+        var pos=origem(-8.05,94);
+        try(var pool=Executors.newVirtualThreadPerTaskExecutor()){
+            var lider=pool.submit(()->a.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id));
+            try{
+                assertTrue(primeiroHttp.await(5,TimeUnit.SECONDS));
+                var concorrente=b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id);
+                assertEquals("EmCurso",concorrente.codigo());
+                assertEquals(1,requests.size());
+            }finally{liberarHttp.complete(null);}
+            assertEquals("VIARIA",lider.get(10,TimeUnit.SECONDS).estado());
+        }
+        var replay=b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id);
+        assertEquals("ReplayIndisponivel",replay.codigo());
+        assertNull(replay.dados());
+        assertEquals(1L,consultas(v));
+        assertEquals(1,requests.size());
+        assertEquals("VIARIA",a.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id).estado());
+        var outra=b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,UUID.randomUUID());
+        assertEquals("VIARIA",outra.estado());
+        assertEquals(2,requests.size());
+        assertEquals(2L,consultas(v));
+    }
+
+    @Test void leaseExpiradoNaoPermiteLiberacaoPorTitularAntigo() throws Exception {
+        preparar(27);var v=viagem(false);
+        var l1=new NavigationDistributedLease(jdbc,true);
+        var l2=new NavigationDistributedLease(jdbc,true);
+        var a=l1.adquirir(v.id(),null,"sem-recibo").ticket();
+        assertNotNull(a);assertTrue(l1.vigente(a));
+        jdbc.update("UPDATE mapbox_directions_lease SET vence=clock_timestamp()-interval '1 second' WHERE viagem_id=?",v.id());
+        var b=l2.adquirir(v.id(),null,"sem-recibo").ticket();
+        assertNotNull(b);assertFalse(l1.vigente(a));assertTrue(l2.vigente(b));
+        l1.liberar(a,false);assertTrue(l2.vigente(b));
+        l2.liberar(b,false);
+    }
+
+    @Test void origemComPrecisaoZeroUsaFallbackValidado() throws Exception {
+        preparar(26);var v=viagem(false);
+        var p=new MapboxGatewayController.Origem(-8.0501,-35.05,0.0,90.0,4.0,clock.instant());
+        var r=chamar(v,v.uid(),0,1,2,p,UUID.randomUUID());
+        viaria(r);
+        assertEquals("TELEMETRIA",r.campo("origemUsada"));
+        assertEquals("PRECISAO_BAIXA",r.campo("motivoFallback"));
     }
 
     @Test void t09IdorComCacheQuente()throws Exception{

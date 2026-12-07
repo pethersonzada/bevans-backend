@@ -79,6 +79,93 @@ class UpgradeMainSchemaPostgresIT {
         try{factory.afterPropertiesSet();assertNotNull(factory.getObject());}finally{factory.destroy();}
     }
 
+
+    /** Instalações vazias independentes, sem DDL automático e sem credenciais de produção. */
+    @Test void schemasVaziosConcorrentesValidamComRoleRestrita() throws Exception {
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+            var primeira=pool.submit(()->{validarSchemaVazioComRoleRestrita();return null;});
+            var segunda=pool.submit(()->{validarSchemaVazioComRoleRestrita();return null;});
+            primeira.get(120,java.util.concurrent.TimeUnit.SECONDS);
+            segunda.get(120,java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    private void validarSchemaVazioComRoleRestrita() throws Exception {
+        String sufixo=UUID.randomUUID().toString().replace("-","");
+        String schema="upgrade_vazio_"+sufixo;
+        String role="upgrade_app_"+sufixo;
+        String url="jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="+schema;
+        var admin=new DriverManagerDataSource(url,"postgres","local-test-only");
+        try(var c=admin.getConnection();var s=c.createStatement()){
+            s.execute("create schema "+schema);
+            s.execute("create role "+role+" login password 'local-test-only' nosuperuser nocreatedb nocreaterole noinherit");
+            s.execute("set search_path to "+schema);
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("src/test/resources/sql/main-1a24bb3-schema.sql"));
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("scripts/sql/001_viagem_ativa_unica.sql"));
+            try(var paths=Files.list(Path.of("docs/migrations"))){
+                for(Path script:paths.filter(p->p.toString().endsWith(".sql")).sorted().toList())
+                    ScriptUtils.executeSqlScript(c,new FileSystemResource(script));
+            }
+            s.execute("grant usage on schema "+schema+" to "+role);
+            s.execute("grant select, insert, update, delete on all tables in schema "+schema+" to "+role);
+            s.execute("grant usage, select on all sequences in schema "+schema+" to "+role);
+            var app=new DriverManagerDataSource(url,role,"local-test-only");
+            try(var ca=app.getConnection();var sa=ca.createStatement()){
+                try(var rs=sa.executeQuery("select current_user, has_schema_privilege(current_user,current_schema(),'CREATE')")){
+                    assertTrue(rs.next());assertEquals(role,rs.getString(1));assertFalse(rs.getBoolean(2));
+                }
+                assertEquals(1,sa.executeUpdate("insert into usuarios(nome,telefone,email,tipo) values('Fixture','fixture','fixture@example.invalid','MOTORISTA')"));
+                for(String ddl:List.of("create table bloqueada(id bigint)",
+                        "alter table usuarios add column bloqueada bigint",
+                        "create index bloqueado on usuarios(nome)",
+                        "drop table usuarios",
+                        "truncate table usuarios")){
+                    assertEquals("42501",assertThrows(SQLException.class,()->sa.execute(ddl),ddl).getSQLState(),ddl);
+                }
+                try(var rs=sa.executeQuery("select count(*) from usuarios")){
+                    assertTrue(rs.next());assertEquals(1,rs.getLong(1));
+                }
+            }
+            var factory=new LocalContainerEntityManagerFactoryBean();
+            factory.setDataSource(app);factory.setPackagesToScan("com.bevans.model");
+            factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto","validate",
+                    "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
+            try{factory.afterPropertiesSet();assertNotNull(factory.getObject());}finally{factory.destroy();}
+        }finally{
+            try(var c=admin.getConnection();var s=c.createStatement()){
+                s.execute("drop schema if exists "+schema+" cascade");
+                s.execute("drop role if exists "+role);
+            }
+        }
+    }
+
+    @Test void preflightUidDuplicadoNaoAplicaIndiceNemRemoveDados() throws Exception {
+        String schema="upgrade_duplicado_"+UUID.randomUUID().toString().replace("-","");
+        var ds=new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema="+schema,"postgres","local-test-only");
+        try(var c=ds.getConnection();var s=c.createStatement()){
+            s.execute("create schema "+schema);
+            s.execute("set search_path to "+schema);
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("src/test/resources/sql/main-1a24bb3-schema.sql"));
+            s.execute("insert into usuarios(nome,telefone,email,tipo,firebase_uid) values ('Fixture A','a','a@example.invalid','MOTORISTA','uid-repetido'),('Fixture B','b','b@example.invalid','PASSAGEIRO','uid-repetido')");
+            assertThrows(org.springframework.jdbc.datasource.init.ScriptStatementFailedException.class,()->ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/019-identidade-firebase-unica.sql")));
+            s.execute("rollback");
+            try(var rs=s.executeQuery("select count(*) from usuarios where firebase_uid='uid-repetido'")){
+                assertTrue(rs.next());assertEquals(2,rs.getLong(1));
+            }
+            try(var rs=s.executeQuery("select to_regclass('uq_usuarios_firebase_uid')")){
+                assertTrue(rs.next());assertNull(rs.getObject(1));
+            }
+            s.execute("update usuarios set firebase_uid='uid-distinto' where telefone='b'");
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/019-identidade-firebase-unica.sql"));
+            assertEquals("23505",assertThrows(SQLException.class,()->s.execute("update usuarios set firebase_uid='uid-repetido' where telefone='b'")).getSQLState());
+        }finally{
+            try(var c=ds.getConnection();var s=c.createStatement()){
+                s.execute("drop schema if exists "+schema+" cascade");
+            }
+        }
+    }
+
     /** Base descartável e sintética, sem forçar o planner a utilizar índices. */
     private void validarPlanosCatalogo(Connection c) throws SQLException {
         String alfabeto="áàâãäéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝŸ";

@@ -78,3 +78,9 @@ a migração do cliente e desativação da credencial de roteamento direto são
 necessárias para garantir teto global fim a fim. Não usar fallback direto
 quando o gateway recusar. Nenhum APK, deploy ou chamada real ao provedor
 faz parte desta entrega.
+
+## Atualização: origem efetiva e cache (contrato aditivo)
+
+O cliente atual pode enviar `origem` (latitude, longitude, accuracy, heading, speed, observadoEm) e `requestId` UUID, além da revisão, índices e tentativa. O servidor valida a origem no território, janela de relógio, plausibilidade frente à telemetria e precisão até 55 m; quando inadequada, tenta a telemetria atual com precisão até 35 m. A resposta VIARIA para cliente não legado inclui `origemEfetiva` (latitude, longitude, precisao, heading) correspondente à origem usada na geração da rota, inclusive em cache. Não confundir com a origem da última solicitação. Os dados são privados e não devem ser incluídos em logs. O contrato legado omite metadados adicionais.
+
+O bucket persistido (migration 037) dispõe de três créditos, com reposição de um a cada 12 s. Cache em memória por instância: TTL 300 s, até 500 entradas; chave espacial de 30 m e setor de 30 graus, com distância adicional máxima de 12 m para reaproveitamento. Essa validação não comprova a rua; o cliente deve verificar aderência da geometria ao fix atual. O single-flight por UUID também diferencia a origem efetiva exata, evitando devolver geometria antiga quando o UUID é reutilizado em outra posição. Mantém compatibilidade com a semântica de replay de heading no mesmo UUID/posição. O cliente deve gerar novo UUID quando muda intenção, origem ou rumo. Não há idempotência distribuída comprovada. O perfil permanece driving. Não altere as cotas para mascarar falhas de recuperação.

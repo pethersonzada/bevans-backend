@@ -237,6 +237,35 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
             ()->assertEquals(1,requests.size()),()->assertEquals(1L,consultas(v)),()->assertEquals(g,global()));
     }
 
+
+    @Test void origemDeslocadaMesmoRequestIdNaoRecuperaRespostaAnterior() throws Exception {
+        preparar(28);var v=viagem(false);var id=UUID.randomUUID();
+        var r1=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
+        viaria(r1);
+        avancar(4);
+        var r2=chamar(v,v.uid(),0,1,2,origem(-8.0505,94),id);
+        viaria(r2);
+        assertAll(()->assertEquals(2,requests.size()),
+            ()->assertEquals(2L,consultas(v)),
+            ()->assertEquals(-8.0505,r2.corpo().path("origemEfetiva").path("latitude").asDouble(),0.0000001),
+            ()->assertEquals(-8.05,r1.corpo().path("origemEfetiva").path("latitude").asDouble(),0.0000001));
+        assertEquals(r2,chamar(v,v.uid(),0,1,2,origem(-8.0505,94),id));
+        assertEquals(2,requests.size());
+    }
+
+    @Test void cacheEspacialPreservaOrigemRealDaGeometria() throws Exception {
+        preparar(29);var v=viagem(false);
+        var original=chamar(v,v.uid(),0,1,2,origem(-8.05,94),UUID.randomUUID());
+        viaria(original);
+        var cache=chamar(v,v.uid(),0,1,2,origem(-8.05001,98),UUID.randomUUID());
+        viaria(cache);
+        assertAll(()->assertEquals("CACHE",cache.campo("fonte")),
+            ()->assertEquals(original.corpo().path("origemEfetiva"),cache.corpo().path("origemEfetiva")),
+            ()->assertEquals(-8.05,cache.corpo().path("origemEfetiva").path("latitude").asDouble(),0.0000001),
+            ()->assertEquals(94,cache.corpo().path("origemEfetiva").path("heading").asInt()),
+            ()->assertEquals(1,requests.size()));
+    }
+
     @Test void t07IsolamentoViagemTrechoRevisao()throws Exception{
         preparar(13);var a=viagem(true);var b=viagem(true);
         var r1=chamar(a,94);var r2=chamar(b,94);

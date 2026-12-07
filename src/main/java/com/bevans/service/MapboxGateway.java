@@ -32,12 +32,16 @@ public class MapboxGateway {
     private final ObjectMapper json = new ObjectMapper();
     private final Semaphore vagas = new Semaphore(4);
     public enum Tentativa { RAIO, PADRAO }
+    public record OrigemEfetiva(double latitude,double longitude,double precisao,Integer heading){
+        @Override public String toString(){return "OrigemEfetiva[dados privados]";}
+    }
     public record Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados,
         @JsonInclude(JsonInclude.Include.NON_NULL) String origemUsada,
         @JsonInclude(JsonInclude.Include.NON_NULL) String motivoFallback,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String fonte) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String fonte,
+        @JsonInclude(JsonInclude.Include.NON_NULL) OrigemEfetiva origemEfetiva) {
         public Resultado(String estado,String codigo,long revisao,Long consultasDirections,long retryAfterSegundos,JsonNode dados){
-            this(estado,codigo,revisao,consultasDirections,retryAfterSegundos,dados,null,null,null);
+            this(estado,codigo,revisao,consultasDirections,retryAfterSegundos,dados,null,null,null,null);
         }
         @Override public String toString(){return "ResultadoMapbox[estado="+estado+",codigo="+codigo+"]";}
     }
@@ -104,28 +108,35 @@ public class MapboxGateway {
             var p=preparado.get();
             var chave=NavigationRouteCache.chave(viagem,revisao,inicio,fim,p,tentativa,
                 raioEfetivo(tentativa,true,p.precisao()));
-            var resultado=cache.singleFlight(chave,requestId,()->{
-                var salvo=cache.obter(chave);
-                if(salvo!=null)return metadados(salvo,p,"CACHE",legado);
+            var pontoOrigem=p.pontos().getFirst();
+            var resultado=cache.singleFlight(chave,requestId,pontoOrigem,()->{
+                var salvo=cache.obter(chave,pontoOrigem);
+                if(salvo!=null)return new Resultado(salvo.estado(),salvo.codigo(),salvo.revisao(),salvo.consultasDirections(),
+                    salvo.retryAfterSegundos(),salvo.dados(),salvo.origemUsada(),salvo.motivoFallback(),"CACHE",salvo.origemEfetiva());
                 try{
                     var r=executar(viagem,revisao,tentativa,p.heading(),
                         ()->operacoes.reservarMapboxPreparado(viagem,uid,revisao,p));
-                    r=metadados(r,p,"VIARIA".equals(r.estado())?"MAPBOX":null,legado);
+                    r=metadados(r,p,"VIARIA".equals(r.estado())?"MAPBOX":null,false);
                     cache.guardar(chave,r);
                     return r;
                 }catch(OrcamentoMatrizViaria.Indisponivel ex){
-                    return metadados(local(ex.codigo(),revisao,null,ex.espera()),p,null,legado);
+                    return metadados(local(ex.codigo(),revisao,null,ex.espera()),p,null,false);
                 }catch(org.springframework.dao.DataAccessException ex){
-                    return metadados(local("ContadorIndisponivel",revisao,null,30),p,null,legado);
+                    return metadados(local("ContadorIndisponivel",revisao,null,30),p,null,false);
                 }
             });
-            return resultado;
+            // Cache interno preserva proveniência mesmo quando preenchido por
+            // cliente legado; somente o envelope legado omite os campos novos.
+            return legado?new Resultado(resultado.estado(),resultado.codigo(),resultado.revisao(),resultado.consultasDirections(),
+                resultado.retryAfterSegundos(),resultado.dados()):resultado;
         }catch(OrcamentoMatrizViaria.Indisponivel ex){return local(ex.codigo(),revisao,null,ex.espera());}
         catch(org.springframework.dao.DataAccessException ex){return local("ContadorIndisponivel",revisao,null,30);}
     }
     private Resultado metadados(Resultado r,OperacaoService.PreparacaoMapbox p,String fonte,boolean legado){
+        var ponto=p.pontos().getFirst();
+        var efetiva=!legado&&"VIARIA".equals(r.estado())?new OrigemEfetiva(ponto.latitude(),ponto.longitude(),p.precisao(),p.heading()):null;
         return new Resultado(r.estado(),r.codigo(),r.revisao(),r.consultasDirections(),r.retryAfterSegundos(),r.dados(),
-            legado?null:p.origemUsada(),legado?null:p.motivoFallback(),legado?null:fonte);
+            legado?null:p.origemUsada(),legado?null:p.motivoFallback(),legado?null:fonte,efetiva);
     }
     private Resultado executar(Long viagem,long revisao,Tentativa tentativa,Integer heading,
             Supplier<OperacaoService.ReservaMapbox> reservar){

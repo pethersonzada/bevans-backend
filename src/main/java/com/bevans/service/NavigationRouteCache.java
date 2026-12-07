@@ -24,7 +24,8 @@ final class NavigationRouteCache {
     record Chave(Long viagem,long revisao,int inicio,int fim,long x,long y,int setor,
         MapboxGateway.Tentativa tentativa,Integer raio){}
     private record ChavePedido(Long viagem,UUID requestId){}
-    private record Pedido(ChavePedido chave,long revisao,int inicio,int fim,MapboxGateway.Tentativa tentativa,Integer raio){}
+    private record Pedido(ChavePedido chave,long revisao,int inicio,int fim,MapboxGateway.Tentativa tentativa,Integer raio,
+        OperacaoService.CoordenadaMapbox origem){}
     private final Map<Chave,Entrada> espacial=new LinkedHashMap<>(16,0.75f,true);
     private final Map<Pedido,Entrada> respostas=new LinkedHashMap<>();
     private final Map<Pedido,CompletableFuture<MapboxGateway.Resultado>> emCurso=new LinkedHashMap<>();
@@ -43,11 +44,20 @@ final class NavigationRouteCache {
         espacial.values().removeIf(e->!agora.isBefore(e.vence()));
         respostas.values().removeIf(e->!agora.isBefore(e.vence()));
     }
-    synchronized MapboxGateway.Resultado obter(Chave chave){
+    synchronized MapboxGateway.Resultado obter(Chave chave,OperacaoService.CoordenadaMapbox origem){
         limpar();
         espacial.keySet().removeIf(k->k.viagem().equals(chave.viagem())&&k.revisao()!=chave.revisao());
         var e=espacial.get(chave);
-        return e==null?null:e.resultado();
+        if(e==null||e.resultado().origemEfetiva()==null)return null;
+        // Uma célula de 30 m pode conter origens em vias distintas. Não prometer
+        // aderência viária a partir da célula; limitar o reaproveitamento espacial.
+        var anterior=e.resultado().origemEfetiva();
+        double dLat=Math.toRadians(origem.latitude()-anterior.latitude());
+        double dLon=Math.toRadians(origem.longitude()-anterior.longitude());
+        double h=Math.pow(Math.sin(dLat/2),2)+Math.cos(Math.toRadians(origem.latitude()))*
+            Math.cos(Math.toRadians(anterior.latitude()))*Math.pow(Math.sin(dLon/2),2);
+        double metros=2*6371000*Math.asin(Math.min(1,Math.sqrt(h)));
+        return metros<=12?e.resultado():null;
     }
     synchronized void guardar(Chave chave,MapboxGateway.Resultado r){
         if(!"VIARIA".equals(r.estado()))return;
@@ -56,11 +66,11 @@ final class NavigationRouteCache {
         while(espacial.size()>MAX)espacial.remove(espacial.keySet().iterator().next());
     }
     MapboxGateway.Resultado singleFlight(Long viagem,UUID id,long revisao,Supplier<MapboxGateway.Resultado> tarefa){
-        return singleFlight(new Pedido(new ChavePedido(viagem,id),revisao,0,0,null,null),tarefa);
+        return singleFlight(new Pedido(new ChavePedido(viagem,id),revisao,0,0,null,null,null),tarefa);
     }
-    MapboxGateway.Resultado singleFlight(Chave rota,UUID id,Supplier<MapboxGateway.Resultado> tarefa){
+    MapboxGateway.Resultado singleFlight(Chave rota,UUID id,OperacaoService.CoordenadaMapbox origem,Supplier<MapboxGateway.Resultado> tarefa){
         var chave=new ChavePedido(rota.viagem(),id);
-        return singleFlight(new Pedido(chave,rota.revisao(),rota.inicio(),rota.fim(),rota.tentativa(),rota.raio()),tarefa);
+        return singleFlight(new Pedido(chave,rota.revisao(),rota.inicio(),rota.fim(),rota.tentativa(),rota.raio(),origem),tarefa);
     }
     private MapboxGateway.Resultado singleFlight(Pedido pedido,Supplier<MapboxGateway.Resultado> tarefa){
         var chave=pedido.chave();

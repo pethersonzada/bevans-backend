@@ -550,7 +550,13 @@ public class OperacaoService {
         return consumirMapbox(o,ref,revisao,prep);
     }
     @Transactional(readOnly=true) public List<PontoColetaPrivadaDTO> roteiroViagem(Long ref,String uid){
-        var o=buscar(TipoOperacao.VIAGEM,ref);dono(o,uid);
+        var o=buscar(TipoOperacao.VIAGEM,ref);
+        try {
+            dono(o,uid);
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode() == HttpStatus.NOT_FOUND) return List.of();
+            throw ex;
+        }
         return lerRoteiro(o.getRoteiroEfetivo());
     }
     private List<PontoColetaPrivadaDTO> lerRoteiro(String json) {

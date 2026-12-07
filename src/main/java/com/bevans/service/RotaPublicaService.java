@@ -48,8 +48,8 @@ public class RotaPublicaService {
             throw new SolicitacaoConflictException("A rota não pode ser alterada durante viagem ativa.");
     }
     private RotaPublica lockRota(Long id,Long motoristaId) {
-        RotaPublica r=rotas.findById(id).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::naoEncontrada);
-        Turma t=lockTurma(r.getTurma().getId());dono(t,motoristaId);
+        Turma t=lockTurma(rotas.turmaIdEscalar(id).orElseThrow(this::naoEncontrada));dono(t,motoristaId);
+        RotaPublica r=rotas.findById(id).orElseThrow(this::naoEncontrada);
         em.refresh(r);antesDaPartida(t.getId());return r;
     }
     private String texto(String value,String campo,int limite) {
@@ -178,8 +178,8 @@ public class RotaPublicaService {
     }
     @Transactional
     public SolicitacaoVagaDTO solicitar(Long rotaId,Long alunoId) {
-        RotaPublica r=rotas.findById(rotaId).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::naoEncontrada);
-        Turma t=lockTurma(r.getTurma().getId());em.refresh(r);
+        Turma t=lockTurma(rotas.turmaIdEscalar(rotaId).orElseThrow(this::naoEncontrada));
+        RotaPublica r=rotas.findById(rotaId).orElseThrow(this::naoEncontrada);em.refresh(r);
         if(!r.getPublicada() || !r.getAtiva())throw naoEncontrada();antesDaPartida(t.getId());
         Usuario aluno=usuarios.findById(alunoId).orElseThrow(()->new AccessDeniedException("Sessão inválida."));
         if(!"PASSAGEIRO".equals(aluno.getTipo()))throw new AccessDeniedException("Somente passageiros solicitam vagas.");

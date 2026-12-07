@@ -41,10 +41,11 @@ public class EmbarqueService {
     }
     private RuntimeException ausente() {return new ResponseStatusException(HttpStatus.NOT_FOUND,"Embarque ou rota não encontrado.");}
     private RotaPublica lockRota(Long id) {
+        Long turma=rotas.turmaIdEscalar(id).orElseThrow(this::ausente);
+        Turma t=turmas.lockById(turma).orElseThrow(this::ausente);
+        em.refresh(t,LockModeType.PESSIMISTIC_WRITE);
         RotaPublica r=rotas.findById(id).orElseThrow(this::ausente);
-        if(r.getTurma()==null || r.getTurma().isExcluido())throw ausente();
-        Turma t=turmas.lockById(r.getTurma().getId()).orElseThrow(this::ausente);
-        em.refresh(t,LockModeType.PESSIMISTIC_WRITE);em.refresh(r);
+        em.refresh(r);
         return r;
     }
     private void dono(RotaPublica r,Long motorista) {
@@ -109,8 +110,8 @@ public class EmbarqueService {
     @Transactional
     public EmbarqueDTO analisar(Long id,Long motorista,StatusEmbarque status) {
         if(status!=StatusEmbarque.APROVADO&&status!=StatusEmbarque.REJEITADO)throw new IllegalArgumentException("Informe APROVADO ou REJEITADO.");
-        SolicitacaoEmbarque e=pedidos.findById(id).orElseThrow(this::ausente);
-        RotaPublica r=lockRota(e.getRota().getId());dono(r,motorista);em.refresh(e);
+        RotaPublica r=lockRota(pedidos.rotaIdEscalar(id).orElseThrow(this::ausente));dono(r,motorista);
+        SolicitacaoEmbarque e=pedidos.findById(id).orElseThrow(this::ausente);em.refresh(e);
         antesDaPartida(r,e.getDataOperacao(),e.getSentido());
         if(e.getStatus()==status)return dto(e);
         if(e.getStatus()!=StatusEmbarque.PENDENTE)throw new SolicitacaoConflictException("Pedido já foi analisado ou cancelado.");
@@ -136,7 +137,8 @@ public class EmbarqueService {
     }
     @Transactional
     public EmbarqueDTO cancelar(Long id,Long alunoId) {
-        SolicitacaoEmbarque e=pedidos.findById(id).orElseThrow(this::ausente);RotaPublica r=lockRota(e.getRota().getId());em.refresh(e);
+        RotaPublica r=lockRota(pedidos.rotaIdEscalar(id).orElseThrow(this::ausente));
+        SolicitacaoEmbarque e=pedidos.findById(id).orElseThrow(this::ausente);em.refresh(e);
         if(!Objects.equals(e.getAluno().getId(),alunoId))throw new AccessDeniedException("Pedido de outro passageiro.");
         if(e.getStatus()==StatusEmbarque.CANCELADO)return dto(e);
         antesDaPartida(r,e.getDataOperacao(),e.getSentido());
@@ -144,7 +146,7 @@ public class EmbarqueService {
         e.setStatus(StatusEmbarque.CANCELADO);return dto(pedidos.saveAndFlush(e));
     }
     @Transactional(readOnly=true)
-    public List<EmbarqueDTO> minhas(Long alunoId) {return pedidos.findByAlunoIdOrderByIdDesc(alunoId).stream().map(this::dto).toList();}
+    public List<EmbarqueDTO> minhas(Long alunoId) {return pedidos.meusPedidos(alunoId);}
     @Transactional(readOnly=true)
     public List<EmbarqueDTO> daRota(Long rotaId,Long motorista,LocalDate data,String sentido) {
         RotaPublica r=rotas.findById(rotaId).filter(v->v.getTurma()!=null&&!v.getTurma().isExcluido()).orElseThrow(this::ausente);dono(r,motorista);

@@ -291,6 +291,25 @@ class MatrizPermissoesPrivadasHttpTest {
         verificarErro(404,dados,executar(requisicao(new Celula(Acao.HISTORICO,Papel.DONO,Situacao.NORMAL),dados,dados.aprovado().id()),dados.dono()));
     }
 
+    @Autowired com.bevans.service.RotaPublicaService publicas;
+    @Test void rotaPublicaDeTurmaExcluidaNaoPodeSerReabertaNemConsultada() throws Exception{
+        var d=cenario(new Celula(Acao.OTIMIZAR,Papel.DONO,Situacao.NORMAL));
+        var r=publicas.criar(d.dono().id(),new com.bevans.dto.RotaPublicaRequest(d.turma(),"Rota","Recife",
+            com.bevans.model.CategoriaRota.OUTROS,com.bevans.model.ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,
+            null,null,null,java.util.EnumSet.allOf(java.time.DayOfWeek.class),java.time.LocalTime.of(18,0),null));
+        publicas.publicar(r.id(),d.dono().id(),true);
+        assertEquals(200,executar(request(HttpMethod.GET,"/rotas-publicas/{id}",r.id()),d.aprovado()).getResponse().getStatus());
+        assertEquals(200,executar(request(HttpMethod.DELETE,"/turmas/{id}",d.turma()),d.dono()).getResponse().getStatus());
+        for(var ator:List.of(d.dono(),d.aprovado()))
+            verificarErro(404,d,executar(request(HttpMethod.GET,"/rotas-publicas/{id}",r.id()),ator));
+        verificarErro(403,d,executar(request(HttpMethod.GET,"/rotas-publicas/{id}",r.id()),d.aprovadoFora()));
+        verificarErro(404,d,executar(request(HttpMethod.PUT,"/rotas-publicas/{id}/publicacao",r.id())
+            .contentType("application/json").content("{\"valor\":true}"),d.dono()));
+        verificarErro(403,d,executar(request(HttpMethod.PUT,"/rotas-publicas/{id}/publicacao",r.id())
+            .contentType("application/json").content("{\"valor\":true}"),d.outroMotorista()));
+        verificarErro(401,d,executar(request(HttpMethod.GET,"/rotas-publicas/{id}",r.id()),null));
+    }
+
     private static MockHttpServletRequestBuilder encerramento(Long turma, long viagem) {
         return request(HttpMethod.POST, "/rota/encerrar")
                 .param("turmaId", turma.toString()).param("viagemId", Long.toString(viagem));

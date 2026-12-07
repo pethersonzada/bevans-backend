@@ -112,6 +112,14 @@ class OperacaoIntegrationTest {
             assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pid));
         assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from aluno_turma where turma_id=? and aluno_id=?",String.class,turma,novo.getId()));
         assertEquals(Boolean.FALSE,exclusaoJdbc.queryForObject("select publicada from rotas_publicas where id=?",Boolean.class,rota.id()));
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->publicas.consultar(rota.id())).getStatusCode().value());
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->publicas.publicar(rota.id(),c.dono().getId(),true)).getStatusCode().value());
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->embarques.analisar(pendente.id(),c.dono().getId(),StatusEmbarque.APROVADO)).getStatusCode().value());
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->embarques.cancelar(pendente.id(),novo.getId())).getStatusCode().value());
+        assertEquals(StatusEmbarque.CANCELADO,embarques.minhas(c.aluno().getId()).stream().filter(e->e.id().equals(pedido.id())).findFirst().orElseThrow().status());
+        assertTrue(embarques.minhas(outra.aluno().getId()).isEmpty());
+        assertTrue(publicas.minhas(c.dono().getId()).isEmpty());
+        assertTrue(turmaService.listarTurmasDoAluno(c.aluno().getId()).isEmpty());
         assertTrue(turmas.findById(outra.turma().getId()).isPresent());
         assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.deletarTurma(turma));
         assertThrows(com.bevans.exception.RecursoNaoEncontradoException.class,()->turmaService.solicitarEntradaPorCodigo(novo.getId(),codigo));
@@ -167,6 +175,33 @@ class OperacaoIntegrationTest {
         assertEquals("PENDENTE",exclusaoJdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pedido.id()));
         assertEquals("AMBOS",exclusaoJdbc.queryForObject("select status from presencas where turma_id=?",String.class,id));
         assertFalse(outbox.existsByChave("TURMA_EXCLUIDA:"+id+":"+c.aluno().getId()));
+    }
+
+    @Test void exclusaoSerializaComNovosEmbarquesEConvites() throws Exception{
+        var c=cenario();long turma=c.turma().getId();
+        String codigo=turmaService.regenerarCodigoConvite(turma).getCodigoConvite();
+        var visitante=usuario("PASSAGEIRO");
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(turma,"Rota","Recife",CategoriaRota.OUTROS,
+            ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),null));
+        publicas.publicar(rota.id(),c.dono().getId(),true);
+        try(var pool=Executors.newFixedThreadPool(3)){
+            var prontos=new CountDownLatch(3);var largada=new CountDownLatch(1);
+            var pedido=pool.submit(()->{prontos.countDown();largada.await();
+                try{return embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(LocalDate.now(clock).plusDays(1),
+                    "IDA",null,"Pin",-8.12,-35.12,true,null)).id();}
+                catch(ResponseStatusException ex){assertEquals(404,ex.getStatusCode().value());return null;}});
+            var convite=pool.submit(()->{prontos.countDown();largada.await();
+                try{turmaService.solicitarEntradaPorCodigo(visitante.getId(),codigo);return true;}
+                catch(com.bevans.exception.RecursoNaoEncontradoException ex){return false;}});
+            var exclusao=pool.submit(()->{prontos.countDown();largada.await();turmaService.deletarTurma(turma);return true;});
+            try{assertTrue(prontos.await(10,TimeUnit.SECONDS));}finally{largada.countDown();}
+            Long pid=pedido.get(30,TimeUnit.SECONDS);boolean vinculou=convite.get(30,TimeUnit.SECONDS);
+            assertTrue(exclusao.get(30,TimeUnit.SECONDS));assertTrue(turmas.findById(turma).isEmpty());
+            assertEquals(0L,exclusaoJdbc.queryForObject("select count(*) from solicitacoes_embarque where rota_id=? and status in ('PENDENTE','APROVADO')",Long.class,rota.id()));
+            assertEquals(0L,exclusaoJdbc.queryForObject("select count(*) from aluno_turma where turma_id=? and status='PENDENTE'",Long.class,turma));
+            if(pid!=null)assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from solicitacoes_embarque where id=?",String.class,pid));
+            if(vinculou)assertEquals("CANCELADO",exclusaoJdbc.queryForObject("select status from aluno_turma where turma_id=? and aluno_id=?",String.class,turma,visitante.getId()));
+        }
     }
 
     @Test void exclusaoEInicioConcorrentesSerializamNoMesmoLock() throws Exception {

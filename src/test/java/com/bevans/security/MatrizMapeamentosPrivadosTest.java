@@ -26,6 +26,7 @@ class MatrizMapeamentosPrivadosTest {
     @Test
     void todosOsMapeamentosPrivadosPossuemLinhaNaMatriz() {
         var cobertura = Arrays.stream(MatrizPermissoesPrivadas.Acao.values())
+                .filter(acao -> acao != MatrizPermissoesPrivadas.Acao.ROTEIRO)
                 .map(acao -> chave(acao.metodo, acao.rota))
                 .collect(Collectors.toSet());
         var faltantes = new TreeSet<String>();
@@ -45,7 +46,12 @@ class MatrizMapeamentosPrivadosTest {
                 }
             }
         }
-        assertTrue(faltantes.isEmpty(), () -> "Mapeamentos sem cobertura na matriz: " + faltantes);
+        try {
+            assertTrue(faltantes.isEmpty(), () -> "Mapeamentos sem cobertura na matriz: " + faltantes);
+        } catch (AssertionError erro) {
+            System.out.println("::error title=Mutação de mapeamento::" + erro.getMessage());
+            throw erro;
+        }
     }
 
     private static String[] caminhos(RequestMapping mapping) {

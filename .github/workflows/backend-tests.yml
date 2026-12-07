@@ -47,6 +47,11 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Validar concorrência operacional direcionada no PostgreSQL 16
+        env:
+          HIBERNATE_DDL_AUTO: validate
+        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT test
+
       - name: Executar testes
         run: mvn --batch-mode --no-transfer-progress clean verify
 

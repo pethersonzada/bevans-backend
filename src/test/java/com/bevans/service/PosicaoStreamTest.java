@@ -111,6 +111,37 @@ class PosicaoStreamTest {
             .filter(RadarViagemDTO.class::isInstance).map(RadarViagemDTO.class::cast).findFirst().orElseThrow();
         assertNull(stale.latitude());assertNull(stale.eta());
     }
+    @Test void snapshotAnteriorAoCommitTerminalNaoPublicaCoordenadasAtrasadas() throws Exception {
+        var gps=mock(PosicaoViagemService.class);var clock=new Tempo();
+        var emitter=mock(SseEmitter.class);var s=diretoComEmissor(gps,clock,emitter);
+        var iniciou=new java.util.concurrent.CountDownLatch(1);
+        var liberar=new java.util.concurrent.CountDownLatch(1);
+        var chamadas=new java.util.concurrent.atomic.AtomicInteger();
+        var antiga=RadarViagemDTO.de(new PosicaoDTO(1L,"ATUALIZADA",-8.0,-35.0,
+            clock.instant(),clock.instant(),5.0,0.0,10),null);
+        when(gps.radar(1L,"a")).thenAnswer(inv->{
+            int n=chamadas.incrementAndGet();
+            if(n==1)return dto("SEM_LOCALIZACAO");
+            if(n==2){iniciou.countDown();assertTrue(liberar.await(5,java.util.concurrent.TimeUnit.SECONDS));return antiga;}
+            return dto("FINALIZADA");
+        });
+        s.abrir(1L,"a",clock.instant().plusSeconds(60));
+        var pendente=java.util.concurrent.CompletableFuture.runAsync(()->s.gpsConfirmado(new EventosDeViagem.Gps(TipoOperacao.VIAGEM,1L)));
+        try{
+            assertTrue(iniciou.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            s.cicloConfirmado(new EventosDeViagem.Viagem("FINALIZADA",1L));
+            s.gpsConfirmado(new EventosDeViagem.Gps(TipoOperacao.VIAGEM,1L));
+        }finally{liberar.countDown();}
+        pendente.get(5,java.util.concurrent.TimeUnit.SECONDS);
+        var captor=org.mockito.ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(emitter,times(2)).send(captor.capture());
+        var finalizado=captor.getAllValues().getLast().build().stream().map(v->v.getData())
+            .filter(RadarViagemDTO.class::isInstance).map(RadarViagemDTO.class::cast).findFirst().orElseThrow();
+        assertEquals("FINALIZADA",finalizado.estado());assertNull(finalizado.latitude());assertEquals(0,s.quantidade());
+    }
+    private PosicaoStreamService diretoComEmissor(PosicaoViagemService gps,Clock clock,SseEmitter emitter){
+        return new PosicaoStreamService(gps,clock,Runnable::run,ms->emitter);
+    }
     @Test void contextosCompartilhamLimiteERevalidamCredencialSemGuardarSegredo(){
         var gps=mock(PosicaoViagemService.class);var clock=new Tempo();var s=direto(gps,clock);
         var permitido=new java.util.concurrent.atomic.AtomicBoolean(true);

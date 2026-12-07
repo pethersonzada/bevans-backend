@@ -96,7 +96,7 @@ class OperacaoIntegrationTest {
         vinculos.saveAndFlush(vinculo);
         var novo=usuario("PASSAGEIRO");
         turmaService.solicitarEntradaPorCodigo(novo.getId(),codigo);
-        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(turma,"Rota","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8,-35,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),LocalTime.of(23,0)));
+        var rota=publicas.criar(c.dono().getId(),new RotaPublicaRequest(turma,"Rota","Recife",CategoriaRota.OUTROS,ModoRota.FLEXIVEL,"Origem",-8.0,-35.0,"Destino",-8.3,-35.3,null,null,null,EnumSet.allOf(DayOfWeek.class),LocalTime.of(18,0),LocalTime.of(23,0)));
         publicas.publicar(rota.id(),c.dono().getId(),true);
         var pedido=embarques.solicitar(rota.id(),c.aluno().getId(),new EmbarqueRequest(hoje.plusDays(1),"IDA",null,"Pin",-8.12,-35.12,true,null));
         embarques.analisar(pedido.id(),c.dono().getId(),StatusEmbarque.APROVADO);

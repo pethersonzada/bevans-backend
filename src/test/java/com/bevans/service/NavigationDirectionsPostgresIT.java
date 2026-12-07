@@ -844,7 +844,8 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         mvc=MockMvcBuilders.standaloneSetup(new MapboxGatewayController(gateway,access))
             .setControllerAdvice(new GlobalExceptionHandler()).setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
         String frontend=Objects.requireNonNull(System.getenv("BEVANS_FRONTEND_DIR"),"checkout frontend obrigatório");
-        Path script=Path.of("scripts/ci/navigation-cross-repository.cjs").toAbsolutePath();
+        Path script=Path.of(frontend,"scripts/ci/navigation-cross-repository.cjs").toAbsolutePath();
+        assertTrue(Files.isRegularFile(script),"harness no checkout frontend fixado");
         Path fixture=Files.createTempFile("bevans-nav-sintetico-", ".json");
         var dados=json.createObjectNode().put("viagemId",v.id()).put("agoraInicial",clock.instant().toEpochMilli());
         dados.set("roteiro",json.valueToTree(antes.roteiro()));

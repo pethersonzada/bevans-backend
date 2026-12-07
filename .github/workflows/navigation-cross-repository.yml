@@ -3,7 +3,6 @@ on:
   pull_request:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
-      - 'scripts/ci/navigation-cross-repository.cjs'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
 permissions:
@@ -19,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: c7a006a4cd0ae7fda72ac9dcd9f49a164517c247
+          ref: c9f01373c13e7a1f7d2198389a4039ec9e19a63a
           path: frontend-validation
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -37,4 +36,13 @@ jobs:
         env:
           BEVANS_FRONTEND_DIR: ${{ github.workspace }}/frontend-validation
           HIBERNATE_DDL_AUTO: validate
+          BEVANS_CROSS_METRICS: ${{ runner.temp }}/bevans-cross-metrics.json
         run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test
+
+      - name: Evidência quantitativa sem dados pessoais
+        run: cat "$RUNNER_TEMP/bevans-cross-metrics.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bevans-cross-metrics
+          path: ${{ runner.temp }}/bevans-cross-metrics.json
+          if-no-files-found: error

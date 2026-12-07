@@ -1,0 +1,40 @@
+name: Navigation cross repository
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/navigation-cross-repository.yml'
+      - 'scripts/ci/navigation-cross-repository.cjs'
+      - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: pethersonzada/bevans-frontend
+          ref: cb59eb52333f546213ec738fe0a0c2825a63e0ba
+          path: frontend-validation
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Frontend sintético (sem credenciais)
+        working-directory: frontend-validation
+        run: npm ci --ignore-scripts
+      - name: Controller, gateway, PostgreSQL e tela com mesmo contrato
+        env:
+          BEVANS_FRONTEND_DIR: ${{ github.workspace }}/frontend-validation
+          HIBERNATE_DDL_AUTO: validate
+        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test

@@ -68,6 +68,8 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     private volatile CountDownLatch todosNoFluxoHttp=new CountDownLatch(0);
     private MockMvc mvc;
     private HttpClient httpTeste;
+    private boolean ensaioCruzado=false;
+    private JsonNode primeiraOrigemCruzada;
     private record ViagemTeste(Long id,String uid,Cenario c){}
     private record Resposta(int status,String retry,String cacheControl,JsonNode corpo){
         String campo(String nome){return corpo.path(nome).asText(null);}
@@ -86,7 +88,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
                 assertTrue(todosNoFluxoHttp.await(30,TimeUnit.SECONDS),"Todos os pedidos devem entrar no fluxo antes da resposta HTTP");
                 if(timeout.get())return CompletableFuture.<HttpResponse<String>>failedFuture(new HttpTimeoutException("timeout simulado"));
                 HttpResponse<String> resp=mock(HttpResponse.class);
-                int status=statusMapbox.get();
+                int status=ensaioCruzado && requests.size()==2 ? 503 : statusMapbox.get();
                 when(resp.statusCode()).thenReturn(status);
                 when(resp.headers()).thenReturn(HttpHeaders.of(Map.of(),(a,b)->true));
                 String path=req.uri().getPath();
@@ -99,6 +101,27 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
                 for(int i=0;i<n;i++){
                     pontos.addObject().putArray("location").add(-35.0).add(-8.0);
                     if(i>0)legs.addObject().put("duration",10);
+                }
+                if(ensaioCruzado){
+                    var coordenadas=json.createArrayNode();
+                    for(String par:path.substring(path.lastIndexOf('/')+1).split(";")){
+                        var xy=par.split(",");coordenadas.addArray().add(Double.parseDouble(xy[0])).add(Double.parseDouble(xy[1]));
+                    }
+                    if(requests.size()==1)primeiraOrigemCruzada=coordenadas.get(0).deepCopy();
+                    if(requests.size()==3)coordenadas.set(0,primeiraOrigemCruzada);
+                    body=json.createObjectNode();body.put("code",status==200?"Ok":"InvalidInput");
+                    rota=body.putArray("routes").addObject();rota.putObject("geometry").put("type","LineString").set("coordinates",coordenadas);
+                    legs=rota.putArray("legs");pontos=body.putArray("waypoints");
+                    for(int i=0;i<coordenadas.size();i++){
+                        pontos.addObject().set("location",coordenadas.get(i));
+                        if(i>0){
+                            var steps=legs.addObject().put("duration",90).putArray("steps");
+                            var seguir=steps.addObject();seguir.putObject("geometry").putArray("coordinates").add(coordenadas.get(i-1)).add(coordenadas.get(i));
+                            seguir.putObject("maneuver").put("type","depart").put("instruction","Siga").set("location",coordenadas.get(i-1));
+                            var chegar=steps.addObject();chegar.putObject("geometry").putArray("coordinates").add(coordenadas.get(i)).add(coordenadas.get(i));
+                            chegar.putObject("maneuver").put("type","arrive").put("instruction","Chegue à parada").set("location",coordenadas.get(i));
+                        }
+                    }
                 }
                 when(resp.body()).thenReturn(body.toString());
                 return liberarHttp.thenApply(ignored->resp);
@@ -809,4 +832,65 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         }
         assertEquals(0,esperando.getCount(),"Os seguidores admitidos devem aguardar o líder");
     }
+
+    /** Executa tela TS real em Node, com POST HTTP loopback para o controller/gateway/PG reais.
+     * Único mock de Directions neste caminho: transporte do fornecedor. Nenhuma rede externa.
+     * Chamado exclusivamente pelo workflow cruzado com o checkout frontend fixado.
+     */
+    protected void executarContratoFrontend() throws Exception {
+        ensaioCruzado=true;preparar(31);var v=viagem(false);
+        var antes=service.snapshotViagem(v.id(),v.uid());
+        var gateway=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,new NavigationDistributedLease(jdbc,true));
+        mvc=MockMvcBuilders.standaloneSetup(new MapboxGatewayController(gateway,access))
+            .setControllerAdvice(new GlobalExceptionHandler()).setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
+        String frontend=Objects.requireNonNull(System.getenv("BEVANS_FRONTEND_DIR"),"checkout frontend obrigatório");
+        Path script=Path.of("scripts/ci/navigation-cross-repository.cjs").toAbsolutePath();
+        Path fixture=Files.createTempFile("bevans-nav-sintetico-", ".json");
+        var dados=json.createObjectNode().put("viagemId",v.id()).put("agoraInicial",clock.instant().toEpochMilli());
+        dados.set("roteiro",json.valueToTree(antes.roteiro()));
+        Files.writeString(fixture,dados.toString());
+        var falha=new AtomicReference<Throwable>();
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/directions",exchange->{
+            try {
+                assertEquals("POST",exchange.getRequestMethod());
+                var pedido=json.readTree(exchange.getRequestBody());
+                var origem=pedido.path("origem");
+                var instante=Instant.parse(origem.path("observadoEm").asText());
+                assertFalse(instante.isBefore(clock.instant()),"relógio do GPS deve ser crescente");
+                ((Relogio)clock).agora=instante;
+                var o=json.treeToValue(origem,MapboxGatewayController.Origem.class);
+                var r=chamar(v,v.uid(),pedido.path("revisao").asLong(),pedido.path("inicio").asInt(),pedido.path("fim").asInt(),
+                    o,UUID.fromString(pedido.path("requestId").asText()),MapboxGateway.Tentativa.valueOf(pedido.path("tentativa").asText()));
+                byte[] body=json.writeValueAsBytes(r.corpo());
+                exchange.getResponseHeaders().set("Content-Type","application/json");
+                if(r.retry()!=null)exchange.getResponseHeaders().set("Retry-After",r.retry());
+                exchange.sendResponseHeaders(r.status(),body.length);exchange.getResponseBody().write(body);
+            } catch(Throwable e) {
+                falha.compareAndSet(null,e);exchange.sendResponseHeaders(500,-1);
+            } finally {exchange.close();}
+        });
+        server.start();
+        try {
+            var processo=new ProcessBuilder("node",script.toString(),fixture.toString(),
+                "http://127.0.0.1:"+server.getAddress().getPort()+"/directions")
+                .directory(Path.of(frontend).toFile()).inheritIO();
+            processo.environment().put("BEVANS_FRONTEND_DIR",frontend);
+            var node=processo.start();
+            if(!node.waitFor(90,TimeUnit.SECONDS)){node.destroyForcibly();fail("frontend não concluiu em 90 s");}
+            if(falha.get()!=null)throw new AssertionError("falha no controller/gateway",falha.get());
+            assertEquals(0,node.exitValue(),"recuperação efetiva do frontend");
+            assertEquals(4,requests.size(),"inicial, 503, geometria incompatível, nova geometria válida");
+            assertEquals(4L,consultas(v));
+            var depois=service.snapshotViagem(v.id(),v.uid());
+            assertEquals(antes.roteiro(),depois.roteiro());
+            assertEquals(antes.painel().registros(),depois.painel().registros());
+            assertEquals(antes.paradasConcluidas(),depois.paradasConcluidas());
+        } finally {server.stop(0);Files.deleteIfExists(fixture);}
+    }
+}
+
+/** Fora do padrão de descoberta normal: workflow explícito com os dois repositórios. */
+class NavigationCrossRepositoryCheck extends NavigationDirectionsPostgresIT {
+    @Test void contratoRealComFrontend() throws Exception {executarContratoFrontend();}
 }

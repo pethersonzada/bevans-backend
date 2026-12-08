@@ -36,9 +36,6 @@ class UpgradeMainSchemaPostgresIT {
                     String nome=scripts.get(i).getFileName().toString();
                     assertTrue(nome.length()>8 && nome.substring(0,3).matches("[0-9]{3}") && (nome.charAt(3)=='-' || nome.charAt(3)=='_') && nome.endsWith(".sql"),"Nome de migração inválido: "+nome);
                     int numero = Integer.parseInt(nome.substring(0,3));
-                    // O script 025 de notificações já foi usado na VM, mas está
-                    // fora deste Git. A nova migração não pode ocupar esse número.
-                    if (esperado == 25 && numero == 26) esperado++;
                     assertEquals(esperado++, numero, "Sequência de migrações interrompida: "+nome);
                 }
                 for(Path script:scripts)ScriptUtils.executeSqlScript(c,new FileSystemResource(script));
@@ -69,6 +66,7 @@ class UpgradeMainSchemaPostgresIT {
                 assertEquals("23505",assertThrows(SQLException.class,()->s.executeUpdate(execucao.formatted("IDA"))).getSQLState());
             }
             // A reaplicação da migração de índices não altera os dados nem duplica índices.
+            ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/025-limpeza-notificacoes.sql"));
             ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/036-catalogo-cursor-indices.sql"));
             validarPlanosCatalogo(c);
         }

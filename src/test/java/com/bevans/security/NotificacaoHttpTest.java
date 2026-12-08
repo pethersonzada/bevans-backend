@@ -20,6 +20,17 @@ class NotificacaoHttpTest extends BaseAutorizacaoHttpTest {
             mvc.perform(put("/notificacoes/9/leitura").header("Authorization","Bearer valido").contentType("application/json").content("{\"usuarioId\":100}")) .andExpect(status().isOk());
         }verify(service).ler("dono",9L);
     }
+    @Test void limparExigeFirebaseEUsaSomenteIdentidadeDaSessao()throws Exception{
+        mvc.perform(delete("/notificacoes")).andExpect(status().isUnauthorized());
+        mvc.perform(delete("/notificacoes").header("X-Inscricao","qualquer")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+        try(var ignored=firebase("valido","dono")){
+            mvc.perform(delete("/notificacoes").header("Authorization","Bearer valido")
+                .param("usuarioId","100").contentType("application/json").content("{\"usuarioId\":100}"))
+                .andExpect(status().isNoContent());
+        }
+        verify(service).limpar("dono");
+    }
     @Test void feedWebUsaCredencialIndividualENaoAbreOutrosRecursos()throws Exception{
         mvc.perform(get("/publico/excursoes/inscricao/notificacoes").header("X-Inscricao","individual")).andExpect(status().isOk());
         verify(inscricoes).listar("individual",0,20);

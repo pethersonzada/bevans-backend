@@ -13,4 +13,5 @@ public class NotificacaoController {
     @GetMapping("/nao-lidas") public long naoLidas(){return service.naoLidas(access.uid());}
     @PutMapping("/{id}/leitura") public void ler(@PathVariable Long id){service.ler(access.uid(),id);}
     @PutMapping("/leitura") public void lerTodas(){service.lerTodas(access.uid());}
+    @DeleteMapping public ResponseEntity<Void> limpar(){service.limpar(access.uid());return ResponseEntity.noContent().build();}
 }

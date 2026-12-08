@@ -495,11 +495,11 @@ public class OperacaoService {
         if(motivo==null){
             latitude=origem.latitude();longitude=origem.longitude();precisao=origem.accuracy();
             if(origem.heading()!=null&&Double.isFinite(origem.heading())&&origem.heading()>=0&&origem.heading()<360
-                &&origem.speed()!=null&&Double.isFinite(origem.speed())&&origem.speed()>=2.0)
+                &&origem.speed()!=null&&Double.isFinite(origem.speed())&&origem.speed()>=2.0&&origem.speed()<=45)
                 heading=(int)Math.floor(origem.heading());
         }else{
             if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||
-                fix.precisao()==null||fix.precisao()>35)return Optional.empty();
+                fix.precisao()==null||!Double.isFinite(fix.precisao())||fix.precisao()<=0||fix.precisao()>35)return Optional.empty();
             latitude=fix.latitude();longitude=fix.longitude();precisao=fix.precisao();
         }
         var coords=new ArrayList<CoordenadaMapbox>();
@@ -517,7 +517,7 @@ public class OperacaoService {
         if(origem.latitude()==null||origem.longitude()==null||!Double.isFinite(origem.latitude())||
             !Double.isFinite(origem.longitude())||!TerritorioBrasil.contem(origem.latitude(),origem.longitude()))
             return "FORA_TERRITORIO";
-        if(origem.accuracy()==null||!Double.isFinite(origem.accuracy())||origem.accuracy()<0||origem.accuracy()>55)
+        if(origem.accuracy()==null||!Double.isFinite(origem.accuracy())||origem.accuracy()<=0||origem.accuracy()>55)
             return "PRECISAO_BAIXA";
         if(fix.latitude()!=null&&fix.longitude()!=null&&fix.observadoEm()!=null){
             double segundos=Math.max(1,Math.abs(Duration.between(fix.observadoEm(),origem.observadoEm()).toNanos()/1_000_000_000.0));

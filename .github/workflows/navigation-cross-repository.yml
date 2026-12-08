@@ -1,0 +1,60 @@
+name: Navigation cross repository
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/navigation-cross-repository.yml'
+      - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
+  workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: Commit completo do frontend para validar
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  cross:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar revisão explícita
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
+        run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: pethersonzada/bevans-frontend
+          ref: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
+          path: frontend-validation
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Frontend sintético (sem credenciais)
+        working-directory: frontend-validation
+        run: npm ci --ignore-scripts
+      - name: Controller, gateway, PostgreSQL e tela com mesmo contrato
+        env:
+          BEVANS_FRONTEND_DIR: ${{ github.workspace }}/frontend-validation
+          HIBERNATE_DDL_AUTO: validate
+          BEVANS_CROSS_METRICS: ${{ runner.temp }}/bevans-cross-metrics.json
+        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test
+
+      - name: Evidência quantitativa sem dados pessoais
+        run: |
+          echo "Backend: $(git rev-parse HEAD)"
+          echo "Frontend: $(git -C frontend-validation rev-parse HEAD)"
+          cat "$RUNNER_TEMP/bevans-cross-metrics.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bevans-cross-metrics
+          path: ${{ runner.temp }}/bevans-cross-metrics.json
+          if-no-files-found: error

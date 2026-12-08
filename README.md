@@ -154,7 +154,7 @@ A operação não usa GPS como prova automática de embarque ou desembarque. A a
 
 Eventos de notificação são gravados em uma outbox transacional; o worker distribui avisos e entrega push via FCM, com deduplicação, revalidação de destinatário, retries e limite de tentativas. Configure explicitamente `app.notifications.worker.enabled` e `app.push.enabled` no ambiente autorizado; mantenha ambos desativados nos testes, salvo cenários específicos com adaptadores simulados.
 
-**Sincronização de release:** a limpeza de avisos (`DELETE /notificacoes`) e a migração `025-limpeza-notificacoes.sql` foram aplicadas na cópia da VM em 30/11/2026. Essa alteração usa ocultação lógica por conta, preservando os registros de operação e entrega. O código e o SQL da VM ainda precisam ser versionados no backend; não considere esse endpoint disponível em instalações novas a partir deste README.
+**Sincronização de release:** a limpeza de avisos (`DELETE /notificacoes`) usa ocultação lógica por conta, preservando os registros de operação e entrega. A migração histórica `025-limpeza-notificacoes.sql`, aplicada na VM em 30/11/2026, está versionada; conferir o schema antes de implantar.
 
 ### OpenAPI
 
@@ -162,7 +162,7 @@ O projeto configura `springdoc.api-docs.enabled` e `springdoc.swagger-ui.enabled
 
 ## Migrações e implantação
 
-Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 024 e a 026. O número 025 segue reservado para a limpeza de notificações aplicada na VM. A 026 cria o contador de elementos da Matrix. Consulte a [auditoria do backend](docs/auditoria-backend.md) para configurar geocodificação e roteamento viário.
+Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 037. A 025 corresponde à limpeza de notificações aplicada na VM. A 026 cria o contador de elementos da Matrix. Consulte a [auditoria do backend](docs/auditoria-backend.md) para configurar geocodificação e roteamento viário.
 
 Antes de publicar uma versão, confira o inventário real, faça backup, ensaie as migrações pendentes em PostgreSQL isolado e execute os testes. Nunca reaplique indiscriminadamente os scripts existentes.
 

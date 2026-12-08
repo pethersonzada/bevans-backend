@@ -11,12 +11,15 @@ Todas as rotas abaixo exigem `Authorization: Bearer <ID token Firebase>`. O dest
 | GET | `/notificacoes?pagina=0&tamanho=20` | Página de avisos próprios, mais recentes primeiro; tamanho 1–50 |
 | GET | `/notificacoes/nao-lidas` | Quantidade própria não lida |
 | PUT | `/notificacoes/{id}/leitura` | Leitura idempotente; aviso alheio retorna 404 |
-| PUT | `/notificacoes/leitura` | Marca somente os avisos próprios |
+| PUT | `/notificacoes/leitura` | Marca somente os avisos próprios visíveis |
+| DELETE | `/notificacoes` | HTTP 204; oculta logicamente os avisos próprios existentes, de forma idempotente |
 | GET/PUT | `/notificacoes/preferencias` | `pushOperacional`, `pushInformativo`; padrão `true` |
 | POST | `/notificacoes/dispositivos` | `instalacaoId`, `token`, `consentePush: true` |
 | DELETE | `/notificacoes/dispositivos/{instalacaoId}` | Revoga o dispositivo próprio no logout |
 
 O registro também atualiza o token da mesma instalação. Identificador de instalação: 16–128 caracteres alfanuméricos, `_` ou `-`. Cada instalação e token são únicos. Vínculos de outro usuário retornam conflito, inclusive após revogação: não há transferência implícita entre contas. O aplicativo deve criar um novo identificador de instalação ao trocar de conta e obter token próprio. A resposta contém apenas ID, instalação, estado e atualização, nunca o token.
+
+A limpeza usa `ocultada_em` (migração 025), sem apagar linhas, alterar leituras ou cancelar entregas. Avisos ocultados não aparecem na listagem nem no contador e a leitura individual retorna 404. Novos avisos continuam aparecendo normalmente. A sessão Firebase define o destinatário; a central por credencial de inscrição não é alterada.
 
 Preferências afetam push; não removem o histórico da central. Neste incremento todos os eventos implementados são operacionais; a preferência informativa fica reservada para eventos dessa categoria.
 

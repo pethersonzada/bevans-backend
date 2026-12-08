@@ -25,12 +25,13 @@ Não inferir aplicação de migrações a partir do número do release ou do Hib
 | 021 | Snapshot operacional do roteiro completo |
 | 022 | Modalidade explícita das viagens |
 | 023–024 | Vínculo de passageiro e conclusão flexível de ida |
+| 025 | Ocultação lógica dos avisos próprios |
 | 026–030 | Orçamento, ordem, índices, alterações e revogação |
 | 031–035 | Telemetria, Mapbox, notificações e conclusão de paradas |
 | 036–037 | Índices do catálogo e token bucket de navegação |
 
-A numeração 025 está reservada a um script histórico da VM que não está
-versionado neste repositório; não o recriar nem inferir o seu conteúdo.
+A migração 025 contém o SQL histórico da VM, agora versionado. Conferir a coluna
+`ocultada_em` e o índice parcial antes de qualquer aplicação; não reaplicar por rotina.
 O inventário do Git não comprova o estado de nenhuma instalação.
 
 Para gerar o inventário determinístico, sem conexão com banco:

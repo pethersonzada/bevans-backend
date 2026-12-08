@@ -436,6 +436,19 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         assertEquals(2L,consultas(v));
     }
 
+    @Test void reciboDeFalhaExternaImpedeReenvioDoMesmoPedidoAposReinicio() throws Exception {
+        preparar(26);var v=viagem(false);var id=UUID.randomUUID();var pos=origem(-8.05,94);
+        var a=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,new NavigationDistributedLease(jdbc,true));
+        statusMapbox.set(503);
+        assertEquals("Servidor",a.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id).codigo());
+        statusMapbox.set(200);
+        var b=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,new NavigationDistributedLease(jdbc,true));
+        assertEquals("ReplayIndisponivel",b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id).codigo());
+        assertEquals(1,requests.size());assertEquals(1L,consultas(v));
+        assertEquals("VIARIA",b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,UUID.randomUUID()).estado());
+        assertEquals(2,requests.size());assertEquals(2L,consultas(v));
+    }
+
     @Test void leaseExpiradoNaoPermiteLiberacaoPorTitularAntigo() throws Exception {
         preparar(27);var v=viagem(false);
         var l1=new NavigationDistributedLease(jdbc,true);

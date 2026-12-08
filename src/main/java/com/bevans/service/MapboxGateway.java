@@ -112,8 +112,8 @@ public class MapboxGateway {
             }
             var p=preparado.get();
             var fingerprint=NavigationDistributedLease.fingerprint(viagem,revisao,inicio,fim,tentativa,origem);
-            if(!cache.registrarIdentidade(viagem,requestId,fingerprint) ||
-                (lease!=null&&!lease.registrarIdentidade(viagem,requestId,fingerprint)))
+            if((lease!=null&&!lease.registrarIdentidade(viagem,requestId,fingerprint)) ||
+                !cache.registrarIdentidade(viagem,requestId,fingerprint))
                 return local("RequestIdConflitante",revisao,null,15);
             var chave=NavigationRouteCache.chave(viagem,revisao,inicio,fim,p,tentativa,
                 raioEfetivo(tentativa,true,p.precisao()));
@@ -141,7 +141,10 @@ public class MapboxGateway {
                         });
                     // Se a posse expirou, a resposta não pode contaminar cache.
                     if(lease!=null&&!lease.vigente(ticket))return local("ReplayIndisponivel",revisao,null,15);
-                    removerRecibo=!"VIARIA".equals(r.estado());
+                    // Após reserva, a tentativa pode ter sido cobrada mesmo sem
+                    // resposta viária. Conservar o recibo durante a janela de replay.
+                    // Recusa antes de reserva (sem cota/sem vaga) pode repetir.
+                    removerRecibo=r.consultasDirections()==null;
                     r=metadados(r,p,"VIARIA".equals(r.estado())?"MAPBOX":null,false);
                     cache.guardar(chave,r);
                     return r;

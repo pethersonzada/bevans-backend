@@ -30,6 +30,8 @@ final class NavigationRouteCache {
     private final Map<Pedido,Entrada> respostas=new LinkedHashMap<>();
     private final Map<Pedido,CompletableFuture<MapboxGateway.Resultado>> emCurso=new LinkedHashMap<>();
     private final Map<ChavePedido,Integer> seguidoresPorChave=new HashMap<>();
+    private record Identidade(String fingerprint,Instant vence){}
+    private final Map<ChavePedido,Identidade> identidades=new LinkedHashMap<>();
     private int seguidores;
     NavigationRouteCache(Clock clock){this.clock=clock;}
     static Chave chave(Long viagem,long revisao,int inicio,int fim,OperacaoService.PreparacaoMapbox p,
@@ -43,6 +45,17 @@ final class NavigationRouteCache {
         Instant agora=clock.instant();
         espacial.values().removeIf(e->!agora.isBefore(e.vence()));
         respostas.values().removeIf(e->!agora.isBefore(e.vence()));
+        identidades.values().removeIf(e->!agora.isBefore(e.vence()));
+    }
+    synchronized boolean registrarIdentidade(Long viagem,UUID id,String fingerprint){
+        if(id==null)return true;
+        limpar();
+        var chave=new ChavePedido(viagem,id);
+        var anterior=identidades.get(chave);
+        if(anterior!=null)return anterior.fingerprint().equals(fingerprint);
+        identidades.put(chave,new Identidade(fingerprint,clock.instant().plusSeconds(TTL)));
+        while(identidades.size()>4096)identidades.remove(identidades.keySet().iterator().next());
+        return true;
     }
     synchronized MapboxGateway.Resultado obter(Chave chave,OperacaoService.CoordenadaMapbox origem){
         limpar();

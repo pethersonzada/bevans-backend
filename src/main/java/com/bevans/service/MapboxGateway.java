@@ -111,6 +111,10 @@ public class MapboxGateway {
                     ()->operacoes.reservarMapbox(viagem,uid,revisao,inicio,fim,ativo));
             }
             var p=preparado.get();
+            var fingerprint=NavigationDistributedLease.fingerprint(viagem,revisao,inicio,fim,tentativa,origem);
+            if(!cache.registrarIdentidade(viagem,requestId,fingerprint) ||
+                (lease!=null&&!lease.registrarIdentidade(viagem,requestId,fingerprint)))
+                return local("RequestIdConflitante",revisao,null,15);
             var chave=NavigationRouteCache.chave(viagem,revisao,inicio,fim,p,tentativa,
                 raioEfetivo(tentativa,true,p.precisao()));
             var pontoOrigem=p.pontos().getFirst();
@@ -122,8 +126,7 @@ public class MapboxGateway {
                 boolean removerRecibo=false;
                 try{
                     if(lease!=null){
-                        var aquisicao=lease.adquirir(viagem,requestId,
-                            NavigationDistributedLease.fingerprint(viagem,revisao,inicio,fim,tentativa,requestId,p));
+                        var aquisicao=lease.adquirir(viagem,requestId,fingerprint);
                         if(aquisicao.estado()==NavigationDistributedLease.Estado.EM_CURSO)return emCurso(revisao);
                         if(aquisicao.estado()==NavigationDistributedLease.Estado.REPLAY_INDISPONIVEL)
                             return local("ReplayIndisponivel",revisao,null,15);

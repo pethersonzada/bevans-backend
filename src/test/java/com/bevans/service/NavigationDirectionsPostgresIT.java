@@ -263,18 +263,22 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
     }
 
 
-    @Test void origemDeslocadaMesmoRequestIdNaoRecuperaRespostaAnterior() throws Exception {
+    @Test void origemDeslocadaMesmoRequestIdExigeNovaIdentidade() throws Exception {
         preparar(28);var v=viagem(false);var id=UUID.randomUUID();
         var r1=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
         viaria(r1);
         avancar(4);
-        var r2=chamar(v,v.uid(),0,1,2,origem(-8.0505,94),id);
+        var conflito=chamar(v,v.uid(),0,1,2,origem(-8.0505,94),id);
+        assertEquals("RequestIdConflitante",conflito.campo("codigo"));
+        assertEquals(1,requests.size());assertEquals(1L,consultas(v));
+        var novo=UUID.randomUUID();
+        var r2=chamar(v,v.uid(),0,1,2,origem(-8.0505,94),novo);
         viaria(r2);
         assertAll(()->assertEquals(2,requests.size()),
             ()->assertEquals(2L,consultas(v)),
             ()->assertEquals(-8.0505,r2.corpo().path("origemEfetiva").path("latitude").asDouble(),0.0000001),
             ()->assertEquals(-8.05,r1.corpo().path("origemEfetiva").path("latitude").asDouble(),0.0000001));
-        assertEquals(r2,chamar(v,v.uid(),0,1,2,origem(-8.0505,94),id));
+        assertEquals(r2,chamar(v,v.uid(),0,1,2,origem(-8.0505,94),novo));
         assertEquals(2,requests.size());
     }
 
@@ -375,8 +379,11 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
                 liberarHttp.complete(null);
             }
         }
-        long g=global();var repetida=chamar(v,v.uid(),0,1,2,origem(-8.05,120),id);
+        long g=global();var repetida=chamar(v,v.uid(),0,1,2,origem(-8.05,94),id);
         viaria(repetida);assertEquals(1,requests.size());assertEquals(g,global());assertEquals(1L,consultas(v));
+        var conflito=chamar(v,v.uid(),0,1,2,origem(-8.05,120),id);
+        assertEquals("RequestIdConflitante",conflito.campo("codigo"));
+        assertEquals(1,requests.size());assertEquals(g,global());assertEquals(1L,consultas(v));
     }
 
     @Test void t08FalhaNaoPrendeRequestId()throws Exception{
@@ -412,6 +419,17 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         assertEquals(1L,consultas(v));
         assertEquals(1,requests.size());
         assertEquals("VIARIA",a.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,id).estado());
+        // Processo recém-criado não pode reusar UUID mesmo quando a origem
+        // efetiva seria igual. Timestamp e velocidade fazem parte da intenção.
+        var reiniciado=new MapboxGateway(service,orcamento,true,"token-sintetico",httpTeste,clock,new NavigationDistributedLease(jdbc,true));
+        for(var alterada:List.of(
+            new MapboxGatewayController.Origem(pos.latitude(),pos.longitude(),pos.accuracy(),pos.heading(),5.0,pos.observadoEm()),
+            new MapboxGatewayController.Origem(pos.latitude(),pos.longitude(),pos.accuracy(),pos.heading(),pos.speed(),pos.observadoEm().plusSeconds(1)))){
+            var conflito=reiniciado.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,alterada,id);
+            assertEquals("RequestIdConflitante",conflito.codigo());
+            assertNull(conflito.dados());
+            assertEquals(1L,consultas(v));assertEquals(1,requests.size());
+        }
         var outra=b.navegar(v.id(),v.uid(),0,1,2,MapboxGateway.Tentativa.RAIO,pos,UUID.randomUUID());
         assertEquals("VIARIA",outra.estado());
         assertEquals(2,requests.size());
@@ -779,7 +797,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings={"INICIO","FIM","TENTATIVA","RAIO"})
-    void mesmoRequestIdComParametrosDiferentesNaoReutilizaResposta(String campo) throws Exception {
+    void mesmoRequestIdComParametrosDiferentesExigeNovaIdentidade(String campo) throws Exception {
         preparar(31);
         ((Relogio)clock).agora=Instant.parse("2027-02-%02dT15:00:00Z".formatted(
             1+List.of("INICIO","FIM","TENTATIVA","RAIO").indexOf(campo)));
@@ -793,12 +811,15 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         int inicio="INICIO".equals(campo)?2:1;
         int fim="INICIO".equals(campo)||"FIM".equals(campo)?3:2;
         var tentativa="TENTATIVA".equals(campo)?MapboxGateway.Tentativa.PADRAO:MapboxGateway.Tentativa.RAIO;
-        var segunda=chamar(v,v.uid(),0,inicio,fim,segundaOrigem,id,tentativa);
+        var conflito=chamar(v,v.uid(),0,inicio,fim,segundaOrigem,id,tentativa);
+        assertEquals("RequestIdConflitante",conflito.campo("codigo"),campo);
+        assertEquals(1,requests.size());assertEquals(1L,consultas(v));
+        var novo=UUID.randomUUID();
+        var segunda=chamar(v,v.uid(),0,inicio,fim,segundaOrigem,novo,tentativa);
         viaria(segunda);
-        assertEquals(2,segunda.corpo().path("consultasDirections").asLong(),
-            "Mesmo requestId com "+campo+" diferente deve seguir o fluxo normal");
+        assertEquals(2,segunda.corpo().path("consultasDirections").asLong());
         assertEquals(2,requests.size());
-        assertEquals(segunda,chamar(v,v.uid(),0,inicio,fim,segundaOrigem,id,tentativa));
+        assertEquals(segunda,chamar(v,v.uid(),0,inicio,fim,segundaOrigem,novo,tentativa));
         assertEquals(2,requests.size(),"O replay com os mesmos campos deve reutilizar a resposta");
     }
 

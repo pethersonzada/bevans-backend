@@ -29,6 +29,7 @@ Não inferir aplicação de migrações a partir do número do release ou do Hib
 | 026–030 | Orçamento, ordem, índices, alterações e revogação |
 | 031–035 | Telemetria, Mapbox, notificações e conclusão de paradas |
 | 036–037 | Índices do catálogo e token bucket de navegação |
+| 038 | Lease, recibo e fingerprint temporários de consultas Directions |
 
 A migração 025 contém o SQL histórico da VM, agora versionado. Conferir a coluna
 `ocultada_em` e o índice parcial antes de qualquer aplicação; não reaplicar por rotina.
@@ -234,3 +235,5 @@ Ensaiar HTTPS em homologação isolada, com dois clientes de redes diferentes,
 cotas separadas, IP/header falsificado, `429`/`Retry-After`, polling
 e teto global. Revisar também o consumo de SSE e limites de conexões.
 A alteração não muda Nginx, firewall ou configuração em execução.
+
+Após validar 038 e permissões, a coordenação distribuída pode ser habilitada com APP_MAPBOX_DIRECTIONS_DISTRIBUTED_LEASE_ENABLED=true, somente em implantação autorizada. Não eliminar tabelas 038 em rollback da aplicação. Verificar índices de vencimento e purga dos registros expirados.

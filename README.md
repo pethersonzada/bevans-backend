@@ -162,7 +162,7 @@ O projeto configura `springdoc.api-docs.enabled` e `springdoc.swagger-ui.enabled
 
 ## Migrações e implantação
 
-Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 037. A 025 corresponde à limpeza de notificações aplicada na VM. A 026 cria o contador de elementos da Matrix. Consulte a [auditoria do backend](docs/auditoria-backend.md) para configurar geocodificação e roteamento viário.
+Os incrementos versionados estão em [docs/migrations](docs/migrations), de 001 a 038. A 038 adiciona a coordenação distribuída e a identidade temporária de consultas Directions, sem armazenar trajetos. A 025 corresponde à limpeza de notificações aplicada na VM. A 026 cria o contador de elementos da Matrix. Consulte a [auditoria do backend](docs/auditoria-backend.md) para configurar geocodificação e roteamento viário.
 
 Antes de publicar uma versão, confira o inventário real, faça backup, ensaie as migrações pendentes em PostgreSQL isolado e execute os testes. Nunca reaplique indiscriminadamente os scripts existentes.
 

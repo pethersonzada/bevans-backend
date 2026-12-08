@@ -5,6 +5,11 @@ on:
       - '.github/workflows/navigation-cross-repository.yml'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: Commit completo do frontend para validar
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -15,10 +20,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validar revisão explícita
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
+        run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: c9f01373c13e7a1f7d2198389a4039ec9e19a63a
+          ref: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
           path: frontend-validation
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -40,7 +49,10 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test
 
       - name: Evidência quantitativa sem dados pessoais
-        run: cat "$RUNNER_TEMP/bevans-cross-metrics.json"
+        run: |
+          echo "Backend: $(git rev-parse HEAD)"
+          echo "Frontend: $(git -C frontend-validation rev-parse HEAD)"
+          cat "$RUNNER_TEMP/bevans-cross-metrics.json"
       - uses: actions/upload-artifact@v4
         with:
           name: bevans-cross-metrics

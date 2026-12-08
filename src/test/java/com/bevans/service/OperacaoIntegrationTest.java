@@ -1326,31 +1326,35 @@ class OperacaoIntegrationTest {
     @Test void limparCentralOcultaSomenteAvisosPropriosEPreservaHistorico(){
         var c=cenario();
         String aluno=c.aluno().getFirebaseUid(), dono=c.dono().getFirebaseUid();
-        dispositivos.registrar(aluno,new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),"token-local-de-teste-"+UUID.randomUUID(),true));
-        Long id=iniciar(c,"IDA");distribuir();
-        Long aviso=notificacoes.listar(aluno,0,20).getContent().getFirst().id();
-        long totalDono=notificacoes.listar(dono,0,20).getTotalElements();
-        long naoLidasDono=notificacoes.naoLidas(dono);
-        assertTrue(totalDono>0);assertEquals(1,notificacoes.naoLidas(aluno));
-        Long entregasAntes=exclusaoJdbc.queryForObject("select count(*) from entregas_push where notificacao_id=?",Long.class,aviso);
-        assertTrue(entregasAntes>0);
-        assertEquals(403,assertThrows(ResponseStatusException.class,()->notificacoes.limpar("uid-inexistente-"+UUID.randomUUID())).getStatusCode().value());
-        notificacoes.limpar(aluno);
-        var ocultada=notificacaoRepo.findById(aviso).orElseThrow();
-        assertNotNull(ocultada.ocultadaEm);assertNull(ocultada.lidaEm);
-        ((Relogio)clock).agora=clock.instant().plusSeconds(1);
-        notificacoes.limpar(aluno);notificacoes.lerTodas(aluno);
-        var preservada=notificacaoRepo.findById(aviso).orElseThrow();
-        assertEquals(ocultada.ocultadaEm,preservada.ocultadaEm);assertNull(preservada.lidaEm);
-        assertEquals(0,notificacoes.listar(aluno,0,20).getTotalElements());assertEquals(0,notificacoes.naoLidas(aluno));
-        assertEquals(totalDono,notificacoes.listar(dono,0,20).getTotalElements());
-        assertEquals(naoLidasDono,notificacoes.naoLidas(dono));
-        assertEquals(404,assertThrows(ResponseStatusException.class,()->notificacoes.ler(aluno,aviso)).getStatusCode().value());
-        assertEquals(entregasAntes,exclusaoJdbc.queryForObject("select count(*) from entregas_push where notificacao_id=?",Long.class,aviso));
-        service.alterarMinha(id,aluno,estado(EstadoOperacional.EMBARCADO,0));distribuir();
-        assertEquals(1,notificacoes.listar(aluno,0,20).getTotalElements());
-        assertEquals(1,notificacoes.naoLidas(aluno));
-        assertNotEquals(aviso,notificacoes.listar(aluno,0,20).getContent().getFirst().id());
+        var dispositivo=dispositivos.registrar(aluno,new NotificacaoDTO.Dispositivo(UUID.randomUUID().toString(),"token-local-de-teste-"+UUID.randomUUID(),true));
+        try{
+            Long id=iniciar(c,"IDA");distribuir();
+            Long aviso=notificacoes.listar(aluno,0,20).getContent().getFirst().id();
+            long totalDono=notificacoes.listar(dono,0,20).getTotalElements();
+            long naoLidasDono=notificacoes.naoLidas(dono);
+            assertTrue(totalDono>0);assertEquals(1,notificacoes.naoLidas(aluno));
+            Long entregasAntes=exclusaoJdbc.queryForObject("select count(*) from entregas_push where notificacao_id=?",Long.class,aviso);
+            assertTrue(entregasAntes>0);
+            assertEquals(403,assertThrows(ResponseStatusException.class,()->notificacoes.limpar("uid-inexistente-"+UUID.randomUUID())).getStatusCode().value());
+            notificacoes.limpar(aluno);
+            var ocultada=notificacaoRepo.findById(aviso).orElseThrow();
+            assertNotNull(ocultada.ocultadaEm);assertNull(ocultada.lidaEm);
+            ((Relogio)clock).agora=clock.instant().plusSeconds(1);
+            notificacoes.limpar(aluno);notificacoes.lerTodas(aluno);
+            var preservada=notificacaoRepo.findById(aviso).orElseThrow();
+            assertEquals(ocultada.ocultadaEm,preservada.ocultadaEm);assertNull(preservada.lidaEm);
+            assertEquals(0,notificacoes.listar(aluno,0,20).getTotalElements());assertEquals(0,notificacoes.naoLidas(aluno));
+            assertEquals(totalDono,notificacoes.listar(dono,0,20).getTotalElements());
+            assertEquals(naoLidasDono,notificacoes.naoLidas(dono));
+            assertEquals(404,assertThrows(ResponseStatusException.class,()->notificacoes.ler(aluno,aviso)).getStatusCode().value());
+            assertEquals(entregasAntes,exclusaoJdbc.queryForObject("select count(*) from entregas_push where notificacao_id=?",Long.class,aviso));
+            service.alterarMinha(id,aluno,estado(EstadoOperacional.EMBARCADO,0));distribuir();
+            assertEquals(1,notificacoes.listar(aluno,0,20).getTotalElements());
+            assertEquals(1,notificacoes.naoLidas(aluno));
+            assertNotEquals(aviso,notificacoes.listar(aluno,0,20).getContent().getFirst().id());
+        }finally{
+            dispositivos.revogar(aluno,dispositivo.instalacaoId());
+        }
     }
     @Test void rollbackNaoPublicaEventoENovaEntregaNaoExigeFirebaseReal(){
         var c=cenario();Long id=iniciar(c,"IDA");var op=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,id).orElseThrow();

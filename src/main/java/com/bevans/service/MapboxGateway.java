@@ -18,7 +18,7 @@ import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-/** Navegação autorizada com deduplicação e cache local; instância única. */
+/** Navegação autorizada com cache local e coordenação distribuída. */
 @Service
 public class MapboxGateway {
     static final Duration TIMEOUT_MAPBOX=Duration.ofSeconds(8);
@@ -85,14 +85,66 @@ public class MapboxGateway {
         var rota=dados.path("routes").path(0);
         var coords=rota.path("geometry").path("coordinates");
         var legs=rota.path("legs");
-        if(!coords.isArray()||coords.size()<2||!legs.isArray()||legs.size()!=quantidade-1)return false;
+        if(!"LineString".equals(rota.path("geometry").path("type").asText())||
+            !coords.isArray()||coords.size()<2||!legs.isArray()||legs.size()!=quantidade-1)return false;
         for(var c:coords)if(!coordenadaValida(c))return false;
         for(var p:dados.path("waypoints"))if(!coordenadaValida(p.path("location")))return false;
         for(var leg:legs){
             var d=leg.path("duration");
             if(!d.isNumber()||!Double.isFinite(d.asDouble())||d.asDouble()<0)return false;
         }
+        // Mesmo contrato geométrico do parser do cliente. Não cachear uma rota
+        // que será recusada pela continuidade das pernas ou dos waypoints.
+        var pontos=dados.path("waypoints");
+        boolean passosCompletos=true;
+        for(var leg:legs){
+            var steps=leg.path("steps");
+            if(!steps.isMissingNode()&&!steps.isNull()&&!steps.isArray())return false;
+            if(!steps.isArray()||steps.isEmpty())passosCompletos=false;
+            for(var step:steps){
+                if(!step.isObject())return false;
+                var trecho=step.path("geometry").path("coordinates");
+                if(!trecho.isArray()||trecho.isEmpty())passosCompletos=false;
+                else for(var c:trecho)if(!coordenadaValida(c))passosCompletos=false;
+            }
+        }
+        if(passosCompletos){
+            JsonNode anterior=legs.path(0).path("steps").path(0).path("geometry").path("coordinates").path(0);
+            if(distancia(anterior,pontos.path(0).path("location"))>4)return false;
+            for(int i=0;i<legs.size();i++){
+                for(var step:legs.path(i).path("steps")){
+                    var trecho=step.path("geometry").path("coordinates");
+                    if(distancia(anterior,trecho.path(0))>3)return false;
+                    anterior=trecho.path(trecho.size()-1);
+                }
+                if(distancia(anterior,pontos.path(i+1).path("location"))>4)return false;
+            }
+        }else{
+            int cursor=0,ultimo=coords.size()-1;
+            if(distancia(coords.path(0),pontos.path(0).path("location"))>8)return false;
+            for(int i=0;i<legs.size();i++){
+                var alvo=pontos.path(i+1).path("location");
+                int limite=ultimo;
+                if(i!=legs.size()-1){
+                    double melhor=Double.POSITIVE_INFINITY;
+                    for(int j=cursor;j<=ultimo;j++){
+                        double metros=distancia(coords.path(j),alvo);
+                        if(metros<melhor){melhor=metros;limite=j;}
+                        if(metros==0)break;
+                    }
+                }
+                if(distancia(coords.path(limite),alvo)>8)return false;
+                cursor=limite;
+            }
+        }
         return true;
+    }
+    private static double distancia(JsonNode a,JsonNode b){
+        if(!coordenadaValida(a)||!coordenadaValida(b))return Double.POSITIVE_INFINITY;
+        double lat1=Math.toRadians(a.path(1).asDouble()),lat2=Math.toRadians(b.path(1).asDouble());
+        double dlat=lat2-lat1,dlon=Math.toRadians(b.path(0).asDouble()-a.path(0).asDouble());
+        double h=Math.pow(Math.sin(dlat/2),2)+Math.cos(lat1)*Math.cos(lat2)*Math.pow(Math.sin(dlon/2),2);
+        return 2*6371000*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h))));
     }
     public Resultado navegar(Long viagem,String uid,long revisao,int inicio,int fim,Tentativa tentativa){
         return navegar(viagem,uid,revisao,inicio,fim,tentativa,null,null);
@@ -191,7 +243,7 @@ public class MapboxGateway {
             String url="https://api.mapbox.com/directions/v5/mapbox/driving/"+coords+
                 "?geometries=geojson&overview=full&steps=true&language=pt-BR&continue_straight=false";
             if(raio!=null)url+="&radiuses="+raio+";unlimited".repeat(reserva.pontos().size()-1);
-            if(heading!=null)url+="&bearings="+heading+",45"+";".repeat(reserva.pontos().size()-1);
+            if(heading!=null&&raio!=null)url+="&bearings="+heading+",45"+";".repeat(reserva.pontos().size()-1);
             url+="&access_token="+URLEncoder.encode(token,StandardCharsets.UTF_8);
             var req=HttpRequest.newBuilder(URI.create(url)).timeout(TIMEOUT_MAPBOX).GET().build();
             var futuro=http.sendAsync(req,HttpResponse.BodyHandlers.ofString());

@@ -95,11 +95,15 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
                 int n=path.substring(path.lastIndexOf('/')+1).split(";").length;
                 var body=json.createObjectNode();body.put("code",status==200?"Ok":"InvalidInput");
                 var rota=body.putArray("routes").addObject();
-                rota.putObject("geometry").putArray("coordinates").addArray().add(-35.0).add(-8.0);
-                ((com.fasterxml.jackson.databind.node.ArrayNode)rota.path("geometry").path("coordinates")).addArray().add(-35.1).add(-8.1);
+                // Stub válido pelo mesmo contrato geométrico do cliente.
+                var coordenadasStub=json.createArrayNode();
+                for(String par:path.substring(path.lastIndexOf('/')+1).split(";")){
+                    var xy=par.split(",");coordenadasStub.addArray().add(Double.parseDouble(xy[0])).add(Double.parseDouble(xy[1]));
+                }
+                rota.putObject("geometry").put("type","LineString").set("coordinates",coordenadasStub);
                 var legs=rota.putArray("legs");var pontos=body.putArray("waypoints");
                 for(int i=0;i<n;i++){
-                    pontos.addObject().putArray("location").add(-35.0).add(-8.0);
+                    pontos.addObject().set("location",coordenadasStub.get(i));
                     if(i>0)legs.addObject().put("duration",10);
                 }
                 if(ensaioCruzado){
@@ -176,7 +180,7 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
 
     @Test void t01OrigemClienteEBearingsSemSobrescreverTelemetria()throws Exception{
         preparar(1);var v=viagem(false);avancar(20);
-        var r=chamar(v,v.uid(),0,1,2,origem(-8.0501,94),UUID.randomUUID());
+        var r=chamar(v,v.uid(),0,1,2,origem(-8.0501,94),UUID.randomUUID(),MapboxGateway.Tentativa.RAIO);
         viaria(r);assertEquals(1,requests.size());
         var url=requests.element().uri();
         assertAll(
@@ -620,8 +624,11 @@ class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
         viaria(r1);viaria(r2);
         assertEquals("MAPBOX",r2.campo("fonte"),"Outra tentativa exige outra consulta");
         assertEquals(2,requests.size());
-        assertEquals("RAIO".equals(primeira),requests.remove().uri().getQuery().contains("radiuses="));
-        assertEquals("PADRAO".equals(primeira),requests.element().uri().getQuery().contains("radiuses="));
+        String primeiraQuery=requests.remove().uri().getQuery(), segundaQuery=requests.element().uri().getQuery();
+        assertEquals("RAIO".equals(primeira),primeiraQuery.contains("radiuses="));
+        assertEquals("PADRAO".equals(primeira),segundaQuery.contains("radiuses="));
+        assertEquals("RAIO".equals(primeira),primeiraQuery.contains("bearings="));
+        assertEquals("PADRAO".equals(primeira),segundaQuery.contains("bearings="));
     }
 
     @Test void raioEfetivoDiferenteConsultaMapboxMesmoComCacheQuente() throws Exception {

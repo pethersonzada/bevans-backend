@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/viagens")
 public class MapboxGatewayController {
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(MapboxGatewayController.class);
     private final MapboxGateway gateway;
     private final AccessPolicy access;
     public MapboxGatewayController(MapboxGateway gateway,AccessPolicy access){this.gateway=gateway;this.access=access;}
@@ -28,9 +29,15 @@ public class MapboxGatewayController {
     }
     @PostMapping("/{id}/directions")
     public ResponseEntity<MapboxGateway.Resultado> navegar(@PathVariable Long id,@Valid @RequestBody Pedido p){
+        long inicioNanos=System.nanoTime();
         var r=p.origem()==null&&p.requestId()==null
             ? gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa())
             : gateway.navegar(id,access.uid(),p.revisao(),p.inicio(),p.fim(),p.tentativa(),p.origem(),p.requestId());
+        // UUID aleatório para correlação; jamais registrar uid, viagem, fix,
+        // payload, token ou a URL do provedor.
+        log.debug("directions requestId={} revisao={} tentativa={} codigo={} fonte={} origem={} esperaS={} ms={}",
+            p.requestId(),r.revisao(),p.tentativa(),r.codigo(),r.fonte(),r.origemUsada(),r.retryAfterSegundos(),
+            (System.nanoTime()-inicioNanos)/1_000_000);
         var resposta=ResponseEntity.ok().cacheControl(CacheControl.noStore());
         if(r.retryAfterSegundos()>0)resposta.header("Retry-After",Long.toString(r.retryAfterSegundos()));
         return resposta.body(r);

@@ -1,5 +1,8 @@
 name: Navigation cross repository
 on:
+  push:
+    branches: [validacao/integracao-20261208]
+    paths: ['.github/workflows/navigation-cross-repository.yml']
   pull_request:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
@@ -19,15 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 6d29b3fb6ec80f8638199c170a2e0707969d9ea9
           persist-credentials: false
       - name: Validar revisão explícita
         env:
-          FRONTEND_SHA: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
+          FRONTEND_SHA: ${{ inputs.frontend_sha || 'f188116f6b07d403f99e319a4b1c8b91180ac0e2' }}
         run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: ${{ inputs.frontend_sha || 'f5eb74e31e4400f68c635e12f8ef78544ddb6e5f' }}
+          ref: ${{ inputs.frontend_sha || 'f188116f6b07d403f99e319a4b1c8b91180ac0e2' }}
           path: frontend-validation
           persist-credentials: false
       - uses: actions/setup-java@v4

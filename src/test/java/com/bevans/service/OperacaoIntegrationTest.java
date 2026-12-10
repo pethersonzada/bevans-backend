@@ -222,6 +222,40 @@ class OperacaoIntegrationTest {
         }
     }
 
+    @Test void confirmacaoIndividualConcluiParadaNaMesmaTransacaoSemDuplicarEvento(){
+        for(String sentido:List.of("IDA","VOLTA")){
+            var c=cenario();var id=iniciar(c,sentido);var uid=c.dono().getFirebaseUid();
+            var s=service.snapshotViagem(id,uid);var p=s.roteiro().get(1);
+            var r=s.painel().registros().getFirst();
+            String chave="1:"+p.tipo()+":"+(p.paradaId()==null?"":p.paradaId());
+            var destino="IDA".equals(sentido)?EstadoOperacional.EMBARCADO:EstadoOperacional.DESEMBARCADO;
+            var pedido=new OperacaoDTO.Alteracao(destino,false,r.versao(),null,s.painel().ordemRevisao(),chave);
+            assertThrows(AccessDeniedException.class,()->service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),c.aluno().getFirebaseUid(),pedido));
+            var obsoleto=new OperacaoDTO.Alteracao(destino,false,r.versao(),null,s.painel().ordemRevisao()+1,chave);
+            assertThrows(ResponseStatusException.class,()->service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,obsoleto));
+            assertEquals(r.estado(),service.snapshotViagem(id,uid).painel().registros().getFirst().estado());
+            int eventos=service.historico(TipoOperacao.VIAGEM,id,r.id(),uid).size();
+            service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,pedido);
+            assertEquals(List.of(chave),service.snapshotViagem(id,uid).paradasConcluidas());
+            service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,pedido);
+            assertEquals(eventos+1,service.historico(TipoOperacao.VIAGEM,id,r.id(),uid).size());
+            service.concluirParada(id,uid,new OperacaoDTO.ConclusaoParadaRequest(s.painel().ordemRevisao(),chave,false));
+            service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,pedido);
+            assertTrue(service.snapshotViagem(id,uid).paradasConcluidas().isEmpty());
+        }
+    }
+
+    @Test void confirmacaoNaParadaNaoPermiteSaltarOrdemOficial(){
+        var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
+        var s=service.snapshotViagem(id,uid);var p=s.roteiro().get(2);
+        var r=s.painel().registros().stream().filter(x->Objects.equals(x.alunoId(),p.passageiros().getFirst().getId())).findFirst().orElseThrow();
+        var chave="2:"+p.tipo()+":"+(p.paradaId()==null?"":p.paradaId());
+        var pedido=new OperacaoDTO.Alteracao(EstadoOperacional.EMBARCADO,false,r.versao(),null,s.painel().ordemRevisao(),chave);
+        assertThrows(ResponseStatusException.class,()->service.alterarDono(TipoOperacao.VIAGEM,id,r.id(),uid,pedido));
+        assertTrue(service.snapshotViagem(id,uid).paradasConcluidas().isEmpty());
+        assertEquals(r.estado(),service.snapshotViagem(id,uid).painel().registros().stream().filter(x->x.id().equals(r.id())).findFirst().orElseThrow().estado());
+    }
+
     @Test void conclusaoParadasPersisteERevertePrefixoComAutorizacaoERevisao(){
         var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
         var snap=service.snapshotViagem(id,uid);var p=snap.roteiro().get(1);var q=snap.roteiro().get(2);

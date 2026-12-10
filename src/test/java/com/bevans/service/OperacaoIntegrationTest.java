@@ -245,6 +245,35 @@ class OperacaoIntegrationTest {
         }
     }
 
+    @Test void paradaCompartilhadaSoAvancaAposConfirmacaoExplicitaDeCadaPessoa(){
+        var c=cenario();var outro=passageiroAdicional(c,-8.17);
+        var uid=c.dono().getFirebaseUid();
+        for(var aluno:List.of(c.aluno(),outro)){
+            var p=presencas.findByUsuarioIdAndTurmaIdAndData(aluno.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+            p.setStatus("NAO_VOU");presencas.saveAndFlush(p);
+        }
+        var cfg=coletas.configurar(c.turma().getId(),"IDA",uid,new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of(new ColetaPrivadaRequest.Parada(null,"Compartilhada",-8.1,-35.1,null,true))));
+        for(var aluno:List.of(c.aluno(),outro)){
+            coletas.escolher(c.turma().getId(),"IDA",aluno.getFirebaseUid(),null,cfg.paradas().getFirst().id(),cfg.versao());
+            var p=presencas.findByUsuarioIdAndTurmaIdAndData(aluno.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
+            p.setStatus("IDA");presencas.saveAndFlush(p);
+        }
+        var id=iniciar(c,"IDA");var snap=service.snapshotViagem(id,uid);
+        var ponto=snap.roteiro().get(1);assertEquals(2,ponto.passageiros().size());
+        var a=snap.painel().registros().get(0);var b=snap.painel().registros().get(1);
+        var chave="1:"+ponto.tipo()+":"+ponto.paradaId();
+        service.alterarDono(TipoOperacao.VIAGEM,id,a.id(),uid,new OperacaoDTO.Alteracao(EstadoOperacional.EMBARCADO,false,a.versao(),null,snap.painel().ordemRevisao(),chave));
+        var parcial=service.snapshotViagem(id,uid);
+        assertTrue(parcial.paradasConcluidas().isEmpty());
+        assertEquals(EstadoOperacional.AGUARDANDO,parcial.painel().registros().stream().filter(r->r.id().equals(b.id())).findFirst().orElseThrow().estado());
+        var ausencia=new OperacaoDTO.Alteracao(EstadoOperacional.NAO_EMBARCOU,false,b.versao(),null,snap.painel().ordemRevisao(),chave);
+        int eventos=service.historico(TipoOperacao.VIAGEM,id,b.id(),uid).size();
+        service.alterarDono(TipoOperacao.VIAGEM,id,b.id(),uid,ausencia);
+        service.alterarDono(TipoOperacao.VIAGEM,id,b.id(),uid,ausencia);
+        assertEquals(List.of(chave),service.snapshotViagem(id,uid).paradasConcluidas());
+        assertEquals(eventos+1,service.historico(TipoOperacao.VIAGEM,id,b.id(),uid).size());
+    }
+
     @Test void confirmacaoNaParadaNaoPermiteSaltarOrdemOficial(){
         var c=cenario();passageiroAdicional(c,-8.17);var id=iniciar(c,"IDA");var uid=c.dono().getFirebaseUid();
         var s=service.snapshotViagem(id,uid);var p=s.roteiro().get(2);

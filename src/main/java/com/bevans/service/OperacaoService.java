@@ -996,12 +996,47 @@ public class OperacaoService {
                 .sorted(Comparator.comparing(ExecucaoInscricaoDTO::id))
                 .toList();
     }
-    @Transactional public OperacaoDTO.Registro alterarDono(TipoOperacao tipo,Long ref,Long registro,String uid,OperacaoDTO.Alteracao d){var o=buscar(tipo,ref);dono(o,uid);lock(o);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return alterar(o,r,d,"USUARIO:"+usuario(uid).getId(),"MOTORISTA",true);}
+    @Transactional public OperacaoDTO.Registro alterarDono(TipoOperacao tipo,Long ref,Long registro,String uid,OperacaoDTO.Alteracao d){var o=buscar(tipo,ref);dono(o,uid);lock(o);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);var autor="USUARIO:"+usuario(uid).getId();if(d!=null&&(d.revisaoRoteiro()!=null||d.chaveParada()!=null))return confirmarNaParada(o,r,d,autor);return alterar(o,r,d,autor,"MOTORISTA",true);}
+    // Registro individual e avanço oficial compartilham o lock e a transação do motorista.
+    private OperacaoDTO.Registro confirmarNaParada(OperacaoViagem o,RegistroOperacional r,OperacaoDTO.Alteracao d,String autor){
+        if(o.tipo!=TipoOperacao.VIAGEM||o.viagem==null||!"PRIVADA".equals(o.viagem.getModalidade()))
+            throw conflito("Confirmação automática disponível apenas na viagem privada.");
+        var turma=o.viagem.getTurma();
+        if(turma.isExcluido()||!Objects.equals(turma.getMotorista().getId(),o.motorista.getId()))
+            throw new AccessDeniedException("Operação indisponível.");
+        if(!ativa(o)||d.revisaoRoteiro()==null||!Objects.equals(d.revisaoRoteiro(),o.getOrdemRevisao())||
+                d.chaveParada()==null||d.versao()==null||Boolean.TRUE.equals(d.correcao())||d.motivo()!=null)
+            throw conflito("Confirmação desatualizada; consulte o roteiro oficial.");
+        var esperado="VOLTA".equals(o.sentido)?EstadoOperacional.DESEMBARCADO:EstadoOperacional.EMBARCADO;
+        if(d.estado()!=esperado)throw conflito("Confirmação incompatível com o sentido da viagem.");
+        em.refresh(r);
+        if(r.revogado||r.aluno==null)throw conflito("Presença indisponível.");
+        var pontos=lerRoteiro(o.getRoteiroEfetivo());
+        var rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        var validas=conclusoesValidas(o,pontos,rs);
+        int indice=-1;
+        for(int i=1;i<pontos.size()-1;i++)if(chaveConclusao(pontos.get(i),i).equals(d.chaveParada())){indice=i;break;}
+        if(indice<1||pontos.get(indice).passageiros().stream().noneMatch(a->Objects.equals(a.getId(),r.aluno.getId())))
+            throw conflito("Passageiro não pertence à parada.");
+        // Uma repetição não gera novo evento e não reconclui uma parada reaberta manualmente.
+        if(r.estado==esperado){
+            if(indice>validas.size()+1||!(d.versao()==r.versao||d.versao()==r.versao-1))
+                throw conflito("Registro mudou; consulte o roteiro oficial.");
+            return dto(r);
+        }
+        if(indice!=validas.size()+1||d.versao()!=r.versao)
+            throw conflito("Confirme os passageiros da próxima parada oficial.");
+        var resultado=alterar(o,r,d,autor,"MOTORISTA",true);
+        rs=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id);
+        if(conclusoesValidas(o,pontos,rs).size()==indice-1&&paradaResolvida(o,pontos.get(indice),rs))
+            o.getConclusoesParadas().put(d.chaveParada(),o.getOrdemRevisao());
+        return resultado;
+    }
     @Transactional public OperacaoDTO.Registro alterarMinha(Long ref,String uid,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.VIAGEM,ref);lock(o);var r=proprio(o,uid);return alterar(o,r,d,"USUARIO:"+r.aluno.getId(),"PASSAGEIRO",false);}
     @Transactional public OperacaoDTO.Registro alterarWeb(Long ref,String token,OperacaoDTO.Alteracao d){var o=buscar(TipoOperacao.EXCURSAO,ref);lock(o);var r=web(o,token);return alterar(o,r,d,"INSCRICAO:"+r.inscricao.getId(),"WEB",false);}
     private OperacaoDTO.Registro alterar(OperacaoViagem o,RegistroOperacional r,OperacaoDTO.Alteracao d,String autor,String origem,boolean dono){
         em.refresh(r);if(r.revogado)throw conflito("Presença revogada.");if(d==null||d.estado()==null)throw new IllegalArgumentException("Informe o estado.");boolean corrigir=Boolean.TRUE.equals(d.correcao());
-        if(corrigir&&!dono)throw new AccessDeniedException("Somente motorista corrige.");
+        if(!dono&&(corrigir||d.revisaoRoteiro()!=null||d.chaveParada()!=null))throw new AccessDeniedException("Somente motorista corrige ou conclui parada.");
         if(r.estado==d.estado())return dto(r);if(!ativa(o))throw conflito("Viagem encerrada.");
         if(d.versao()==null||d.versao()!=r.versao)throw conflito("Registro mudou; atualize a versão.");
         // Na volta privada, a confirmação explícita do motorista no destino do aluno

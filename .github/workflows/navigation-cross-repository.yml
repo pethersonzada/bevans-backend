@@ -22,12 +22,12 @@ jobs:
           persist-credentials: false
       - name: Validar revisão explícita
         env:
-          FRONTEND_SHA: ${{ inputs.frontend_sha || '71ae26f6149b9ada1d5b16101ffe059dfeb56446' }}
+          FRONTEND_SHA: ${{ inputs.frontend_sha || 'f802258d9e90ba0e0b1d4330fe0b326c566cdf14' }}
         run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: ${{ inputs.frontend_sha || '71ae26f6149b9ada1d5b16101ffe059dfeb56446' }}
+          ref: ${{ inputs.frontend_sha || 'f802258d9e90ba0e0b1d4330fe0b326c566cdf14' }}
           path: frontend-validation
           persist-credentials: false
       - uses: actions/setup-java@v4

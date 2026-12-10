@@ -1008,7 +1008,7 @@ public class OperacaoService {
                 d.chaveParada()==null||d.versao()==null||Boolean.TRUE.equals(d.correcao())||d.motivo()!=null)
             throw conflito("Confirmação desatualizada; consulte o roteiro oficial.");
         var esperado="VOLTA".equals(o.sentido)?EstadoOperacional.DESEMBARCADO:EstadoOperacional.EMBARCADO;
-        if(d.estado()!=esperado)throw conflito("Confirmação incompatível com o sentido da viagem.");
+        if(d.estado()!=esperado&&d.estado()!=EstadoOperacional.NAO_EMBARCOU)throw conflito("Confirmação incompatível com o sentido da viagem.");
         em.refresh(r);
         if(r.revogado||r.aluno==null)throw conflito("Presença indisponível.");
         var pontos=lerRoteiro(o.getRoteiroEfetivo());
@@ -1019,7 +1019,7 @@ public class OperacaoService {
         if(indice<1||pontos.get(indice).passageiros().stream().noneMatch(a->Objects.equals(a.getId(),r.aluno.getId())))
             throw conflito("Passageiro não pertence à parada.");
         // Uma repetição não gera novo evento e não reconclui uma parada reaberta manualmente.
-        if(r.estado==esperado){
+        if(r.estado==d.estado()){
             if(indice>validas.size()+1||!(d.versao()==r.versao||d.versao()==r.versao-1))
                 throw conflito("Registro mudou; consulte o roteiro oficial.");
             return dto(r);

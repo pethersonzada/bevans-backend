@@ -253,8 +253,9 @@ class OperacaoIntegrationTest {
             p.setStatus("NAO_VOU");presencas.saveAndFlush(p);
         }
         var cfg=coletas.configurar(c.turma().getId(),"IDA",uid,new ColetaPrivadaRequest(ModoColetaPrivada.PARADAS_DEFINIDAS,0L,List.of(new ColetaPrivadaRequest.Parada(null,"Compartilhada",-8.1,-35.1,null,true))));
-        for(var aluno:List.of(c.aluno(),outro)){
+        for(var aluno:List.of(c.aluno(),outro))
             coletas.escolher(c.turma().getId(),"IDA",aluno.getFirebaseUid(),null,cfg.paradas().getFirst().id(),cfg.versao());
+        for(var aluno:List.of(c.aluno(),outro)){
             var p=presencas.findByUsuarioIdAndTurmaIdAndData(aluno.getId(),c.turma().getId(),LocalDate.now(clock)).orElseThrow();
             p.setStatus("IDA");presencas.saveAndFlush(p);
         }

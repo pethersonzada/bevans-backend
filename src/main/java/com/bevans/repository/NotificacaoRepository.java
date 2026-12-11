@@ -9,6 +9,7 @@ public interface NotificacaoRepository extends JpaRepository<Notificacao,Long>{
     boolean existsByChave(String chave);
     Page<Notificacao> findByUsuarioIdAndOcultadaEmIsNull(Long id,Pageable pagina);
     Page<Notificacao> findByInscricaoId(Long id,Pageable pagina);
+    long countByUsuarioIdAndOcultadaEmIsNullAndIdGreaterThan(Long usuario,Long id);
     long countByUsuarioIdAndLidaEmIsNullAndOcultadaEmIsNull(Long id);
     Optional<Notificacao> findByIdAndUsuarioIdAndOcultadaEmIsNull(Long id,Long usuario);
     Optional<Notificacao> findByIdAndInscricaoId(Long id,Long inscricao);

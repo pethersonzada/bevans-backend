@@ -18,6 +18,15 @@ import com.bevans.config.FirebaseConfig;
 })
 class VanappBackendApplicationTests {
     @MockBean FirebaseConfig firebaseConfig;
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.context.ApplicationContext contexto;
+
+    @Test
+    void naoCriaUsuarioLocalPadrao() {
+        org.junit.jupiter.api.Assertions.assertTrue(contexto.getBeansOfType(
+                org.springframework.security.core.userdetails.UserDetailsService.class).isEmpty());
+    }
+
 
 	@Test
 	void contextLoads() {

@@ -144,6 +144,17 @@ public class NotificacaoService {
         if(pagina<0||tamanho<1||tamanho>50)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Paginação inválida");
         return notificacoes.findByUsuarioIdAndOcultadaEmIsNull(usuario(uid),PageRequest.of(pagina,tamanho,Sort.by(Sort.Direction.DESC,"id"))).map(this::dto);
     }
+    /** Localiza no histórico visível ordenado por ID, sem transferir páginas intermediárias.
+     * A leitura usa um snapshot único para a posição e o aviso, inclusive após limpeza concorrente. */
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public NotificacaoDTO.Localizacao localizar(String uid,Long id){
+        if(id==null||id<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Identificador inválido.");
+        Long usuarioId=usuario(uid);
+        var aviso=notificacoes.findByIdAndUsuarioIdAndOcultadaEmIsNull(id,usuarioId)
+                .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        long anteriores=notificacoes.countByUsuarioIdAndOcultadaEmIsNullAndIdGreaterThan(usuarioId,id);
+        return new NotificacaoDTO.Localizacao(dto(aviso),Math.toIntExact(anteriores/20));
+    }
     @Transactional(readOnly=true) public long naoLidas(String uid){return notificacoes.countByUsuarioIdAndLidaEmIsNullAndOcultadaEmIsNull(usuario(uid));}
     @Transactional public void ler(String uid,Long id){var n=notificacoes.findByIdAndUsuarioIdAndOcultadaEmIsNull(id,usuario(uid)).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(n.lidaEm==null)n.lidaEm=clock.instant();}
     @Transactional public void lerTodas(String uid){notificacoes.lerTodas(usuario(uid),clock.instant());}

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
+      - 'scripts/ci/resolve-frontend.sh'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
     inputs:
@@ -14,6 +15,10 @@ permissions:
   contents: read
 jobs:
   cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","4c1f16aa03ef5b9cfac1072eb204219a6aa0c395"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,32 +27,39 @@ jobs:
           persist-credentials: false
       - name: Validar revisão explícita
         env:
-          FRONTEND_SHA: ${{ inputs.frontend_sha || '1a0590b304bd8fad83feebadfde55d90abba870a' }}
+          FRONTEND_SHA: ${{ inputs.frontend_sha || matrix.frontend_sha }}
         run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: ${{ inputs.frontend_sha || '1a0590b304bd8fad83feebadfde55d90abba870a' }}
+          ref: ${{ inputs.frontend_sha || matrix.frontend_sha }}
           path: frontend-validation
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Identificar diretório e verificar revisão
+        id: layout
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha || matrix.frontend_sha }}
+        run: |
+          dir=$(bash scripts/ci/resolve-frontend.sh "$GITHUB_WORKSPACE/frontend-validation" "$FRONTEND_SHA")
+          printf 'dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
+          echo "Frontend: $FRONTEND_SHA; layout: $dir"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Frontend sintético (sem credenciais)
-        working-directory: frontend-validation
+        working-directory: ${{ steps.layout.outputs.dir }}
         run: npm ci --ignore-scripts
       - name: Controller, gateway, PostgreSQL e tela com mesmo contrato
         env:
-          BEVANS_FRONTEND_DIR: ${{ github.workspace }}/frontend-validation
+          BEVANS_FRONTEND_DIR: ${{ steps.layout.outputs.dir }}
           HIBERNATE_DDL_AUTO: validate
           BEVANS_CROSS_METRICS: ${{ runner.temp }}/bevans-cross-metrics.json
         run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test
-
       - name: Evidência quantitativa sem dados pessoais
         run: |
           echo "Backend: $(git rev-parse HEAD)"
@@ -55,6 +67,6 @@ jobs:
           cat "$RUNNER_TEMP/bevans-cross-metrics.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: bevans-cross-metrics
+          name: bevans-cross-metrics-${{ inputs.frontend_sha || matrix.frontend_sha }}
           path: ${{ runner.temp }}/bevans-cross-metrics.json
           if-no-files-found: error

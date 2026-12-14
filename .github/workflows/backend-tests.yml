@@ -46,14 +46,19 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
 
       - name: Validar concorrência operacional direcionada no PostgreSQL 16
         env:
           HIBERNATE_DDL_AUTO: validate
-        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT test
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT test
 
       - name: Executar testes
-        run: mvn --batch-mode --no-transfer-progress clean verify
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress clean verify
 
       - name: Guardar XML da suíte de API simulada
         run: |
@@ -73,7 +78,7 @@ jobs:
       - name: Validar PostgreSQL e migrações
         env:
           HIBERNATE_DDL_AUTO: validate
-        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation verify
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Ppostgres-validation verify
 
       - name: Validar privilégios da role da aplicação
         env:
@@ -115,10 +120,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
       - name: Resolver dependências efetivas
         run: |
           git rev-parse HEAD
-          mvn --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-candidate.txt"
+          mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-candidate.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: maven-dependencies-candidate
@@ -144,10 +154,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
       - name: Resolver dependências da baseline
         run: |
           test "$(git rev-parse HEAD)" = '69ecc7d7acf7f79beaa1e398d31a5d3325171c58'
-          mvn --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-baseline.txt"
+          mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-baseline.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: maven-dependencies-baseline

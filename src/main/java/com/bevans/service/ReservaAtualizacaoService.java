@@ -67,6 +67,7 @@ public class ReservaAtualizacaoService {
         long id=usuario(uid);lock(id);limpar(id);
         var atual=ler(id);
         if(!atual.isEmpty()){
+            if(!atual.getFirst().id().equals(pedido))throw conflito();
             var mesma=propria(id,pedido);
             if(ativa(id))throw conflito();
             return mesma; // retry idempotente; não estende a validade
@@ -77,7 +78,7 @@ public class ReservaAtualizacaoService {
     }
     @Transactional
     public Reserva consultar(String uid,UUID pedido){
-        long id=usuario(uid);lock(id);limpar(id);return propria(id,pedido);
+        long id=usuario(uid);lock(id);limpar(id);var r=propria(id,pedido);if(ativa(id)||escritas(id))throw conflito();return r;
     }
     @Transactional
     public Reserva confirmar(String uid,UUID pedido){

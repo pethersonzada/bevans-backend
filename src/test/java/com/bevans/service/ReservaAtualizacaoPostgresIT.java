@@ -28,6 +28,7 @@ class ReservaAtualizacaoPostgresIT {
  @Autowired JdbcTemplate db;
  @Autowired PlatformTransactionManager tx;
  @Autowired ViagemService viagens;
+ @Autowired ExecucaoExcursaoService execucoes;
  @Autowired MockMvc mvc;
  record Conta(long id,String uid){}
  Conta conta(String tipo){
@@ -43,7 +44,7 @@ class ReservaAtualizacaoPostgresIT {
   assertEquals(id,lease.id());assertEquals(lease.expiresAt(),service.reservar(a.uid,id).expiresAt());
   httpStatus(404,()->service.consultar(b.uid,id));
   service.cancelar(b.uid,id);assertEquals(id,service.consultar(a.uid,id).id());
-  httpStatus(404,()->service.reservar(a.uid,UUID.randomUUID()));
+  httpStatus(409,()->service.reservar(a.uid,UUID.randomUUID()));
   var write=service.entrarEscrita(b.uid);service.sairEscrita(write);
   httpStatus(409,()->service.entrarEscrita(a.uid));
   assertEquals("CONFIRMACAO",service.confirmar(a.uid,id).phase());
@@ -88,6 +89,21 @@ class ReservaAtualizacaoPostgresIT {
    mvc.perform(post("/rota/iniciar").header("Authorization","Bearer fixture").contentType("application/json").content("{\"turmaId\":"+t+",\"sentido\":\"IDA\"}")).andExpect(status().isConflict());
    mvc.perform(delete("/atualizacoes/reserva/"+lease).header("Authorization","Bearer fixture")).andExpect(status().isNoContent());
   }catch(Exception ex){throw new AssertionError(ex);}
+ }
+ @Test void reservaDePassageiroNaoBloqueiaTerceiroEReconsultaAntesDaConfirmacao(){
+  var a=conta("MOTORISTA");var b=conta("PASSAGEIRO");long t=turma(a);
+  db.update("insert into aluno_turma(turma_id,aluno_id,status) values(?,?,'APROVADO')",t,b.id);
+  UUID id=service.reservar(b.uid,UUID.randomUUID()).id();
+  new TransactionTemplate(tx).executeWithoutResult(s->{service.conferirInicio(a.id);db.update("insert into viagem(turma_id,sentido,status) values(?,'IDA','EM_ANDAMENTO')",t);});
+  httpStatus(409,()->service.confirmar(b.uid,id));httpStatus(409,()->service.consultar(b.uid,id));
+  service.cancelar(b.uid,id);
+ }
+ @Test void inicioRealExcursaoProtegido(){
+  var a=conta("MOTORISTA");
+  long e=db.queryForObject("insert into excursoes(organizador_id,titulo,destino_nome,destino_latitude,destino_longitude,partida_em,criada_em,capacidade,estado) values(?,'Fixture','Destino',-8,-35,clock_timestamp(),clock_timestamp(),10,'PUBLICADA') returning id",Long.class,a.id);
+  UUID id=service.reservar(a.uid,UUID.randomUUID()).id();
+  httpStatus(409,()->execucoes.iniciar(e,a.uid,"IDA",false));
+  service.cancelar(a.uid,id);
  }
  @RepeatedTest(5) void corridaReservaContraInicioTransacional()throws Exception{
   var a=conta("MOTORISTA");long t=turma(a);

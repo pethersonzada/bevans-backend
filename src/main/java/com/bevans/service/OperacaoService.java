@@ -729,6 +729,25 @@ public class OperacaoService {
         if(matches.size()!=1)throw naoEncontrado();
         return matches.getFirst();
     }
+    public record ExecucaoIndividual(Long execucaoId,String sentido,EstadoExecucaoExcursao estado,Instant iniciadaEm,Instant finalizadaEm){}
+    @Transactional(readOnly=true)
+    public List<ExecucaoIndividual> minhasExecucoesExcursao(Long inscricaoId,String uid){
+        var u=usuario(uid);
+        if(!"PASSAGEIRO".equals(u.getTipo()))throw naoEncontrado();
+        var i=inscricoes.findByIdAndPassageiroId(inscricaoId,u.getId()).orElseThrow(this::naoEncontrado);
+        if(i.getEstado()!=StatusInscricaoExcursao.CONFIRMADA||i.getExcursao().getEstado()==EstadoExcursao.CANCELADA)return List.of();
+        var resultado=new ArrayList<ExecucaoIndividual>();
+        for(var x:execucoes.findByExcursaoIdOrderByIdAsc(i.getExcursao().getId())){
+            var o=operacoes.findByTipoAndReferenciaId(TipoOperacao.EXCURSAO,x.getId()).orElse(null);
+            if(o==null)continue;
+            var matches=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id).stream().filter(r->!r.revogado&&r.inscricao!=null
+                &&r.inscricao.getEstado()==StatusInscricaoExcursao.CONFIRMADA&&Objects.equals(r.inscricao.getExcursao().getId(),i.getExcursao().getId())
+                &&r.inscricao.getPassageiro()!=null&&Objects.equals(r.inscricao.getPassageiro().getId(),u.getId())).toList();
+            if(matches.size()==1&&Objects.equals(matches.getFirst().inscricao.getId(),inscricaoId))
+                resultado.add(new ExecucaoIndividual(x.getId(),x.getSentido(),x.getEstado(),x.getIniciadaEm(),x.getFinalizadaEm()));
+        }
+        return List.copyOf(resultado);
+    }
     @Transactional(readOnly=true) public OperacaoDTO.Registro minhaExcursao(Long ref,String uid){return dto(propriaExcursao(buscar(TipoOperacao.EXCURSAO,ref),uid));}
     @Transactional(readOnly=true) public List<OperacaoDTO.Evento> historicoMinhaExcursao(Long ref,String uid){return historico(propriaExcursao(buscar(TipoOperacao.EXCURSAO,ref),uid));}
     @Transactional public OperacaoDTO.Registro alterarMinhaExcursao(Long ref,String uid,OperacaoDTO.Alteracao d){

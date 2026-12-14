@@ -2,7 +2,7 @@
 """Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
 import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
 from bevans_retention import (CHANNELS, Policy, MARGIN, lock, safe_root, safe_stat, number,
-    capacity_config, prune, prune_locked, totals, audit, INCOMING)
+    capacity_config, prune, prune_locked, totals, audit, INCOMING, release_dir)
 from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
@@ -39,6 +39,10 @@ def hash_stream(f):
     return h.hexdigest()
 
 def verify(folder,root):
+    release_dir(folder)
+    for name,limit in LIMITS.items():
+        require(safe_stat(folder/name).st_size<=limit,"arquivo excede limite")
+    safe_stat(root/"manifest-public.pem")
     raw=(folder/"update-manifest.json").read_bytes()
     signature=base64.b64decode((folder/"update-manifest.json.sig").read_text().strip(),validate=True)
     with tempfile.NamedTemporaryFile() as sig:

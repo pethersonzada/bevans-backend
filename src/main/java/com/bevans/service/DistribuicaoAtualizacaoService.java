@@ -165,6 +165,7 @@ public class DistribuicaoAtualizacaoService {
             var a=artifact(c,v,variant,release(c,v));
             try(var file=FileChannel.open(a.path,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
                 exigir(file.size()==a.bytes);
+                response.setHeader("Cache-Control","no-store");
                 Intervalo i;
                 try{i=intervalo(range,a.bytes);}catch(ResponseStatusException e){
                     response.setStatus(416);response.setHeader("Content-Range","bytes */"+a.bytes);return;

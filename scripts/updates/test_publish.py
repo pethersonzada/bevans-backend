@@ -52,6 +52,13 @@ class Publication(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue((self.root/"stable/14").is_dir())
         self.assertTrue((self.root/"stable/15").is_dir())
+    def test_rollback_recusa_manifesto_linkado(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        publish(self.bundle(12),self.root,1000000,0,10)
+        p=self.root/"stable/11/update-manifest.json"
+        saved=self.root/"saved-manifest";p.rename(saved);p.symlink_to(saved)
+        with self.assertRaises(ValueError):rollback(self.root,"stable")
+        self.assertEqual("12",(self.root/"stable/current").read_text().strip())
     def test_quota(self):
         with self.assertRaises(ValueError):publish(self.bundle(11),self.root,1,0,10)
         self.assertFalse((self.root/"stable/current").exists())

@@ -11,13 +11,22 @@ id bevans-publish >/dev/null 2>&1 || useradd -m -s /bin/sh bevans-publish
 passwd -l bevans-publish >/dev/null
 usermod -aG bevans-updates-read "$runtime"
 root=/var/lib/bevans/updates
-install -d -o root -g bevans-updates-read -m 0750 "$root" "$root/stable" "$root/experimental"
+install -d -o root -g bevans-updates-read -m 0750 /var/lib/bevans "$root" "$root/stable" "$root/experimental"
+# O inode do lock nunca deve ser trocado (nem por nova execucao deste script).
+if [[ ! -e "$root/read.lock" && ! -L "$root/read.lock" ]]; then
+  install -o root -g bevans-updates-read -m 0640 /dev/null "$root/read.lock"
+fi
+[[ -f "$root/read.lock" && ! -L "$root/read.lock" && $(stat -c "%U:%G:%a:%h" "$root/read.lock") == root:bevans-updates-read:640:1 ]]
 install -d -o root -g root -m 0700 /etc/bevans
 [[ -e "$root/grants.txt" ]] || printf '# Sem contas autorizadas\n' | install -o root -g bevans-updates-read -m 0640 /dev/stdin "$root/grants.txt"
 if [[ -e "$root/manifest-public.pem" ]]; then cmp "$manifest" "$root/manifest-public.pem"; else install -o root -g bevans-updates-read -m 0640 "$manifest" "$root/manifest-public.pem"; fi
-[[ -e /etc/bevans/update-publish.json ]] || printf '{"enabled":false,"quotaBytes":2147483648,"reserveBytes":5368709120,"baselineVersionCode":null}\n' > /etc/bevans/update-publish.json
+[[ -e /etc/bevans/update-publish.json ]] || printf '{"enabled":false,"retentionEnabled":false,"quotaBytes":2147483648,"reserveBytes":5368709120,"baselineVersionCode":null,"retention":{"keepPrevious":2,"maxAgeDays":30,"resumeGraceHours":24,"temporaryAgeHours":24}}\n' > /etc/bevans/update-publish.json
 chmod 0600 /etc/bevans/update-publish.json
+install -o root -g root -m 0644 "$(dirname "$0")/bevans_retention.py" /usr/local/sbin/bevans_retention.py
 install -o root -g root -m 0755 "$(dirname "$0")/publish.py" /usr/local/sbin/bevans-publish-update
+# Apenas instala as units; nao habilita, inicia ou recarrega servicos.
+install -o root -g root -m 0644 "$(dirname "$0")/bevans-update-retention.service" /etc/systemd/system/bevans-update-retention.service
+install -o root -g root -m 0644 "$(dirname "$0")/bevans-update-retention.timer" /etc/systemd/system/bevans-update-retention.timer
 home=$(getent passwd bevans-publish | cut -d: -f6)
 install -d -o root -g root -m 0755 "$home" "$home/.ssh"
 read -r keytype keydata _ < "$sshkey"

@@ -2,7 +2,7 @@
 """Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
 import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
 from bevans_retention import (CHANNELS, Policy, MARGIN, lock, safe_root, safe_stat, number,
-    capacity_config, prune, prune_locked, totals, audit, INCOMING, release_dir)
+    capacity_config, prune, prune_locked, totals, audit, INCOMING, release_dir, require, fsync_dir)
 from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
@@ -11,14 +11,6 @@ CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8"
 LIMITS={"update-manifest.json":65536,"update-manifest.json.sig":8192,
         "bevans-arm64.apk":2147483647,"bevans-universal.apk":2147483647,
         "checksums.sha256":4096,"release-notes.md":65536}
-
-def require(ok, message):
-    if not ok: raise ValueError(message)
-
-def fsync_dir(path):
-    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
-    try: os.fsync(fd)
-    finally: os.close(fd)
 
 def atomic_text(path,value):
     fd,tmp=tempfile.mkstemp(prefix=".pointer-",dir=path.parent)
@@ -99,10 +91,15 @@ def publish_locked(stream,root,quota,reserve,baseline,policy):
                 require(0<member.size<=LIMITS[name] or name=="release-notes.md" and member.size==0,"tamanho recusado")
                 total+=member.size;require(total<=budget and shutil.disk_usage(root).free>=reserve+member.size+MARGIN,"limite de armazenamento")
                 with tar.extractfile(member) as src,(folder/name).open("xb") as out:
+                    if member.size:
+                        # Linux: reservar os blocos antes de aceitar o corpo. Se o FS
+                        # não suporta prealocação, falhar fechado, sem ativar release.
+                        os.posix_fallocate(out.fileno(),0,member.size)
+                    require(shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
                     remaining=member.size
                     while remaining:
                         block=src.read(min(1024*1024,remaining))
-                        require(block and shutil.disk_usage(root).free>=reserve+len(block)+MARGIN,"reserva fisica insuficiente")
+                        require(block and shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
                         out.write(block);remaining-=len(block)
                     out.flush();os.fsync(out.fileno())
                     require(shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")

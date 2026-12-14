@@ -14,8 +14,9 @@ location ^~ /atualizacoes/distribuicao/ {
     proxy_max_temp_file_size 0;
     proxy_read_timeout 60s;
     send_timeout 60s;
-    proxy_hide_header Cache-Control;
-    add_header Cache-Control "private, no-store" always;
+    # Preserva os cabeçalhos de segurança herdados do server e o no-store do Java.
+    proxy_ignore_headers X-Accel-Redirect;
+    proxy_hide_header X-Accel-Redirect;
     # Nunca registrar Authorization, grants, query string ou corpos nos logs.
 }
 location ^~ /_bevans_updates/ { return 404; }

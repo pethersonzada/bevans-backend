@@ -1,0 +1,72 @@
+package com.bevans.service;
+import com.bevans.repository.*;
+import com.bevans.model.Usuario;
+import java.nio.file.*;
+import java.security.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.server.ResponseStatusException;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class DistribuicaoAtualizacaoServiceTest {
+    @TempDir Path root;
+    UsuarioRepository users=mock(UsuarioRepository.class);
+    ExclusaoContaRepository deleted=mock(ExclusaoContaRepository.class);
+    DistribuicaoAtualizacaoService service;
+    KeyPair key;
+    byte[] apk={1,2,3,4,5};
+    @BeforeEach void setup()throws Exception{
+        when(users.findByFirebaseUid("a")).thenReturn(Optional.of(new Usuario()));
+        when(users.findByFirebaseUid("b")).thenReturn(Optional.of(new Usuario()));
+        Files.writeString(root.resolve("grants.txt"),"stable a\nexperimental b\n");
+        var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);key=generator.generateKeyPair();
+        Files.writeString(root.resolve("manifest-public.pem"),Base64.getEncoder().encodeToString(key.getPublic().getEncoded()));
+        criar("stable");criar("experimental");
+        service=new DistribuicaoAtualizacaoService(users,deleted,root.toString());
+    }
+    void criar(String channel)throws Exception{
+        Path c=Files.createDirectory(root.resolve(channel)),v=Files.createDirectory(c.resolve("42"));
+        Files.writeString(c.resolve("current"),"42\n");
+        String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(apk));
+        var artifacts=new ArrayList<Map<String,Object>>();
+        for(String variant:List.of("arm64","universal")){
+            Files.write(v.resolve("bevans-"+variant+".apk"),apk);
+            artifacts.add(Map.of("variant",variant,"abis",variant.equals("arm64")?List.of("arm64-v8a"):List.of("arm64-v8a","armeabi-v7a","x86","x86_64"),
+               "bytes",apk.length,"sha256",digest,"url","/atualizacoes/distribuicao/"+channel+"/42/"+variant+"/apk"));
+        }
+        byte[] raw=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes(Map.of("schema",2,"channel",channel,"versionCode",42,"packageName","com.bevans.app","certificateSha256",DistribuicaoAtualizacaoService.CERT,"artifacts",artifacts));
+        var signer=Signature.getInstance("SHA256withRSA");signer.initSign(key.getPrivate());signer.update(raw);
+        Files.write(v.resolve("update-manifest.json"),raw);Files.writeString(v.resolve("update-manifest.json.sig"),Base64.getEncoder().encodeToString(signer.sign()));
+    }
+    void status(int expected,org.junit.jupiter.api.function.Executable f){assertEquals(expected,assertThrows(ResponseStatusException.class,f).getStatusCode().value());}
+    @Test void autorizaContaAtivaCanalERevogaImediatamente()throws Exception{
+        status(401,()->service.versao(null,"stable"));status(403,()->service.versao("x","stable"));
+        status(403,()->service.versao("a","experimental"));assertEquals(42,service.versao("b","experimental").versionCode());
+        assertEquals(42,service.versao("a","stable").versionCode());
+        Files.writeString(root.resolve("grants.txt"),"experimental b\n");status(403,()->service.autorizar("a","stable",42,"arm64"));
+        when(deleted.existsByFirebaseUid("b")).thenReturn(true);status(403,()->service.versao("b","experimental"));
+    }
+    @Test void rangeEArquivoCorreto()throws Exception{
+        var r=new MockHttpServletResponse();service.baixar("a","stable",42,"arm64","bytes=2-",r);
+        assertEquals(206,r.getStatus());assertEquals("bytes 2-4/5",r.getHeader("Content-Range"));assertArrayEquals(new byte[]{3,4,5},r.getContentAsByteArray());
+        var invalid=new MockHttpServletResponse();service.baixar("a","stable",42,"arm64","bytes=9-",invalid);assertEquals(416,invalid.getStatus());
+        status(404,()->service.autorizar("a","stable",41,"arm64"));status(404,()->service.autorizar("a","../stable",42,"arm64"));
+        status(404,()->service.autorizar("a","stable",42,"../arm64"));
+    }
+    @Test void manifestoAdulteradoEApkIncorreto()throws Exception{
+        Path v=root.resolve("stable/42");
+        Files.write(v.resolve("bevans-arm64.apk"),new byte[]{0,2,3,4,5});
+        status(503,()->service.baixar("a","stable",42,"arm64",null,new MockHttpServletResponse()));
+        Files.writeString(v.resolve("update-manifest.json"),"{}");
+        status(503,()->service.versao("a","stable"));
+    }
+    @Test void arquivoAusenteOuLinkNaoDisponibilizaRelease()throws Exception{
+        Path file=root.resolve("stable/42/bevans-arm64.apk");Files.delete(file);
+        status(503,()->service.versao("a","stable"));
+        Files.createSymbolicLink(file,root.resolve("experimental/42/bevans-arm64.apk"));
+        status(503,()->service.versao("a","stable"));
+    }
+}

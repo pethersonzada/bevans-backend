@@ -1,5 +1,4 @@
 package com.bevans.model;
-import com.bevans.dto.InscricaoExcursaoRequest;
 import jakarta.persistence.*;
 import java.time.Instant;
 @Entity @Table(name="inscricoes_excursao")

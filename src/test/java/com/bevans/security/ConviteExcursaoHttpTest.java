@@ -6,8 +6,8 @@ import com.bevans.service.ConviteExcursaoService;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,7 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers={ConviteExcursaoController.class,ConviteExcursaoPublicoController.class})
 @Import({SecurityConfig.class,AccessPolicy.class})
 class ConviteExcursaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean ConviteExcursaoService service;
+    @MockitoBean ConviteExcursaoService service;
     @Test void convitePublicoNaoExigeFirebaseENaoIncluiDadosPrivados() throws Exception {
         when(service.consultar("token-teste")).thenReturn(new ExcursaoConvitePublicoDTO("Evento","Destino",-8,-35,Instant.parse("2030-01-01T12:00:00Z"),null,ModoColetaExcursao.PORTA_A_PORTA,List.of(),12));
         mvc.perform(get("/publico/excursoes/convite").header("X-Convite","token-teste"))

@@ -13,6 +13,12 @@ public class OperacaoViagem {
     @Column(columnDefinition="text",updatable=false) private String roteiroJson;
     @Column(columnDefinition="text") private String ordemRoteiroJson;
     @Column(nullable=false) private long ordemRevisao;
+    @ElementCollection
+    @CollectionTable(name="conclusoes_paradas",joinColumns=@JoinColumn(name="operacao_id"))
+    @MapKeyColumn(name="chave",length=120)
+    @Column(name="revisao",nullable=false)
+    private java.util.Map<String,Long> conclusoesParadas = new java.util.HashMap<>();
+    public java.util.Map<String,Long> getConclusoesParadas(){return conclusoesParadas;}
     public long getOrdemRevisao(){return ordemRevisao;}
     public String getRoteiroEfetivo(){return ordemRoteiroJson == null ? roteiroJson : ordemRoteiroJson;}
     public void revisarOrdem(String json){ordemRoteiroJson=json;ordemRevisao++;}

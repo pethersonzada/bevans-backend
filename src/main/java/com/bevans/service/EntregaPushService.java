@@ -28,8 +28,9 @@ public class EntregaPushService {
     private boolean autorizada(EntregaPush e){
         var d=e.dispositivo;var n=e.notificacao;
         if(!d.ativo||n.usuarioId==null||!n.usuarioId.equals(d.usuarioId)||!preferencias.findById(d.usuarioId).map(p->p.pushOperacional).orElse(true))return false;
-        if(ContextoProximidadeService.TIPOS.contains(n.tipo)&&!proximidade.valido(n.operacaoId,n.registroId,n.tipo,n.criadaEm))return false;
         if(n.operacaoId==null)return autorizacao.direto(n.contextoTipo,n.contextoId,n.tipo,n.usuarioId,null);
+        if(!autorizacao.operacaoDisponivel(n.operacaoId))return false;
+        if(ContextoProximidadeService.TIPOS.contains(n.tipo)&&!proximidade.valido(n.operacaoId,n.registroId,n.tipo,n.criadaEm))return false;
         var op=operacoes.findById(n.operacaoId).orElseThrow();
         if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!op.motorista.getId().equals(op.viagem.getTurma().getMotorista().getId())))return false;
         return op.motorista.getId().equals(d.usuarioId)||(op.viagem!=null&&vinculos.existsByTurmaIdAndAlunoIdAndStatus(op.viagem.getTurma().getId(),d.usuarioId,"APROVADO"));

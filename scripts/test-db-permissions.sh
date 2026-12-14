@@ -127,6 +127,32 @@ psqlcmd -q -c "
 
 echo "PASSOU: tabelas e sequências futuras."
 
+
+echo "=== TESTANDO AUSÊNCIA DE DDL NA ROLE ==="
+
+# Verifica a role efetiva; cada tentativa é uma conexão independente.
+if [[ "$(psqlcmd -At -c "SELECT has_schema_privilege('$ROLE', '$SCHEMA', 'CREATE')")" != "f" ]]; then
+    echo "FALHOU: role possui CREATE no schema."
+    exit 1
+fi
+
+for ddl in \
+    "CREATE TABLE \"$SCHEMA\".bloqueada (id bigint)" \
+    "ALTER TABLE \"$SCHEMA\".registro ADD COLUMN bloqueada bigint" \
+    "CREATE INDEX bloqueado ON \"$SCHEMA\".registro(descricao)" \
+    "DROP TABLE \"$SCHEMA\".registro" \
+    "TRUNCATE TABLE \"$SCHEMA\".registro"; do
+    if saida=$(psqlcmd -q -v VERBOSITY=verbose -c "SET ROLE \"$ROLE\"; $ddl" 2>&1); then
+        echo "FALHOU: role executou comando proibido."
+        exit 1
+    fi
+    if [[ "$saida" != *42501* ]]; then
+        echo "FALHOU: comando não foi negado por privilégio insuficiente."
+        exit 1
+    fi
+done
+echo "PASSOU: DDL e TRUNCATE negados."
+
 echo "=== TESTE CONCLUÍDO ==="
 echo "Todos os testes de privilégios passaram."
 echo "Os objetos temporários serão excluídos."

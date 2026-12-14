@@ -3,8 +3,10 @@ package com.bevans;
 import io.github.cdimascio.dotenv.Dotenv;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 
-@SpringBootApplication
+// A identidade da API é validada exclusivamente pelo filtro Firebase.
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class VanappBackendApplication {
     public static void main(String[] args) {
         try {

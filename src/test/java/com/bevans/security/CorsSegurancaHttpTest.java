@@ -1,6 +1,7 @@
 package com.bevans.security;
 
 import com.bevans.controller.TurmaController;
+import com.bevans.controller.PresencaController;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -11,7 +12,7 @@ import org.springframework.test.context.TestPropertySource;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = TurmaController.class)
+@WebMvcTest(controllers = {TurmaController.class, PresencaController.class})
 @Import({SecurityConfig.class, AccessPolicy.class})
 @TestPropertySource(properties = "app.cors.allowed-origins=https://bevans-webapp.vercel.app,https://bevans-webapp-git-staging-pethersonzadas-projects.vercel.app")
 class CorsSegurancaHttpTest extends BaseAutorizacaoHttpTest {
@@ -46,6 +47,18 @@ class CorsSegurancaHttpTest extends BaseAutorizacaoHttpTest {
             .andExpect(jsonPath("$.caminho")
                     .value("/turmas/13/passageiros"))
             .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+    }
+    @Test void presencaLegadaRespeitaAllowlistCentral() throws Exception {
+        mvc.perform(options("/presenca/marcar")
+                .header("Origin", "https://hostil.exemplo.test")
+                .header("Access-Control-Request-Method", "POST"))
+            .andExpect(status().isForbidden())
+            .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+        mvc.perform(options("/presenca/marcar")
+                .header("Origin", "https://bevans-webapp.vercel.app")
+                .header("Access-Control-Request-Method", "POST"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Access-Control-Allow-Origin","https://bevans-webapp.vercel.app"));
     }
     @Test void origemLocalNaoEhPermitidaQuandoAmbienteRestrito() throws Exception {
         mvc.perform(options("/turmas/13/passageiros")

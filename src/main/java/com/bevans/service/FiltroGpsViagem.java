@@ -11,7 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Filtro físico da viagem de turma, chamado sob o lock da turma.
+ * Filtro físico de GPS, chamado sob o lock do agregado proprietário.
+ * Cada serviço mantém sua própria instância, isolando os espaços de IDs.
  * A âncora é sempre a última posição persistida; candidatos de recuperação
  * são efêmeros, limitados e nunca publicados ou usados para proximidade.
  */
@@ -25,8 +26,10 @@ public final class FiltroGpsViagem {
     private record Candidato(PosicaoRequest dados, Instant recebido, String ancoraId, Instant ancoraEm) {}
     private final Map<Long, Candidato> candidatos = new LinkedHashMap<>();
 
+    public synchronized void descartar(Long execucaoId) { candidatos.remove(execucaoId); }
+
     // RegrasGps já normalizou e validou a estrutura, idade e frequência da amostra.
-    // O lock local protege o mapa também entre viagens de turmas diferentes.
+    // O lock local protege o mapa também entre execuções de agregados diferentes.
     public synchronized void exigirAceitavel(Long viagemId, AmostraGps ancora, RegrasGps.Validada amostra) {
         if (!amostra.nova()) return;
         var d = amostra.dados();

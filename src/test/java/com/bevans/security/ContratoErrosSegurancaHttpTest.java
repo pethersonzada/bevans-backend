@@ -38,6 +38,12 @@ class ContratoErrosSegurancaHttpTest extends BaseAutorizacaoHttpTest {
     }
 
     @Test
+    void credenciaisBasicNaoAutenticamNaApi() throws Exception {
+        conferirErro(mvc.perform(get("/turmas/13/passageiros")
+                .header("Authorization", "Basic dXNlcjpleGVtcGxv")), 401);
+    }
+
+    @Test
     void tokenInvalidoRetorna401Padronizado() throws Exception {
         conferirErro(
             mvc.perform(get("/turmas/13/passageiros")

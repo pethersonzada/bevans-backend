@@ -31,6 +31,9 @@ public class PosicaoStreamService {
         final AtomicInteger pendencias=new AtomicInteger();
         final AtomicBoolean emFila=new AtomicBoolean();
         final AtomicReference<Instant> expiraGps=new AtomicReference<>();
+        // Exclusão mútua só na emissão, nunca durante a leitura do banco.
+        final Object emissao=new Object();
+        volatile boolean terminalConfirmado;
         Atualizacao ultima;
         Canal(String principal,Long viagem,Instant expira,SseEmitter emitter,Supplier<Atualizacao> consultar,BooleanSupplier revalidar){
             this.principal=principal;this.viagem=viagem;this.expira=expira;this.emitter=emitter;
@@ -105,16 +108,21 @@ public class PosicaoStreamService {
         if(c!=null)c.emitter.complete();
     }
     private void transmitir(UUID id,Canal c,Atualizacao d,boolean forcar) throws java.io.IOException{
-        if(canais.get(id)!=c)return;
-        if(!clock.instant().isBefore(c.expira)){fechar(id);return;}
-        if(d.dados() instanceof RadarViagemDTO p&&p.expiraEm()!=null&&!clock.instant().isBefore(p.expiraEm()))
-            d=new Atualizacao("DESATUALIZADA",p.expirado());
-        if(forcar||!Objects.equals(c.ultima,d)){
-            c.emitter.send(SseEmitter.event().name("localizacao").reconnectTime(10000).data(d.dados()));
+        synchronized(c.emissao){
+            if(canais.get(id)!=c)return;
+            if(!clock.instant().isBefore(c.expira)){fechar(id);return;}
+            // Uma consulta iniciada antes do commit pode retornar um snapshot antigo.
+            // A confirmação terminal impede que esse resultado reabra o canal.
+            if(c.terminalConfirmado&&!"FINALIZADA".equals(d.estado()))return;
+            if(d.dados() instanceof RadarViagemDTO p&&p.expiraEm()!=null&&!clock.instant().isBefore(p.expiraEm()))
+                d=new Atualizacao("DESATUALIZADA",p.expirado());
+            if(forcar||!Objects.equals(c.ultima,d)){
+                c.emitter.send(SseEmitter.event().name("localizacao").reconnectTime(10000).data(d.dados()));
+            }
+            c.ultima=d;
+            c.expiraGps.set(d.dados() instanceof RadarViagemDTO p?p.expiraEm():null);
+            if("FINALIZADA".equals(d.estado()))fechar(id);
         }
-        c.ultima=d;
-        c.expiraGps.set(d.dados() instanceof RadarViagemDTO p?p.expiraEm():null);
-        if("FINALIZADA".equals(d.estado()))fechar(id);
     }
     private void solicitar(UUID id,Canal c,int tipo){
         if(canais.get(id)!=c)return;
@@ -137,8 +145,9 @@ public class PosicaoStreamService {
                     if(c.revalidar==null)transmitir(id,c,c.consultar.get(),false);
                     else if(!c.revalidar.getAsBoolean())transmitir(id,c,c.consultar.get(),false);
                 }
-                if((tipos&HEARTBEAT)!=0&&canais.get(id)==c)
-                    c.emitter.send(SseEmitter.event().comment("heartbeat"));
+                if((tipos&HEARTBEAT)!=0)synchronized(c.emissao){
+                    if(canais.get(id)==c&&!c.terminalConfirmado)c.emitter.send(SseEmitter.event().comment("heartbeat"));
+                }
             }
         }catch(org.springframework.security.access.AccessDeniedException ex){
             try{
@@ -152,7 +161,7 @@ public class PosicaoStreamService {
         }
     }
     private void notificar(Long viagem){
-        canais.forEach((id,c)->{if(Objects.equals(c.viagem,viagem))solicitar(id,c,DADOS);});
+        canais.forEach((id,c)->{if(Objects.equals(c.viagem,viagem)&&!c.terminalConfirmado)solicitar(id,c,DADOS);});
     }
     @TransactionalEventListener(phase=TransactionPhase.AFTER_COMMIT)
     public void gpsConfirmado(EventosDeViagem.Gps e){
@@ -162,7 +171,14 @@ public class PosicaoStreamService {
     public void roteiroConfirmado(EventosDeViagem.Radar e){notificar(e.viagemId());}
     @TransactionalEventListener(phase=TransactionPhase.AFTER_COMMIT)
     public void cicloConfirmado(EventosDeViagem.Viagem e){
-        if("FINALIZADA".equals(e.tipo())||"CANCELADA".equals(e.tipo()))notificar(e.id());
+        if(!"FINALIZADA".equals(e.tipo())&&!"CANCELADA".equals(e.tipo()))return;
+        canais.forEach((id,c)->{
+            if(!Objects.equals(c.viagem,e.id()))return;
+            // AFTER_COMMIT: o lock PostgreSQL já foi liberado. Não aguarda uma
+            // consulta lenta; serializa apenas com eventual emissão já iniciada.
+            synchronized(c.emissao){c.terminalConfirmado=true;}
+            solicitar(id,c,DADOS);
+        });
     }
     // Só verifica relógios; a expiração de uma posição causa uma única leitura
     // para enviar estado DESATUALIZADA sem coordenadas nem previsão.

@@ -25,6 +25,8 @@ public class PosicaoViagemService {
     private final FiltroGpsViagem filtroGps = new FiltroGpsViagem();
     @org.springframework.beans.factory.annotation.Autowired(required=false) private EtaOperacionalService etaOperacional;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private TelemetriaViagemService telemetria;
+    @org.springframework.beans.factory.annotation.Autowired private OperacaoViagemRepository operacoes;
+    @org.springframework.beans.factory.annotation.Autowired private RegistroOperacionalRepository registros;
     // Somente a rejeição física pode confirmar a transação do contador sem gravar GPS.
     static final class GpsRejeitado extends ResponseStatusException {
         GpsRejeitado(String motivo) { super(HttpStatus.UNPROCESSABLE_ENTITY,motivo); }
@@ -45,6 +47,14 @@ public class PosicaoViagemService {
         if("MOTORISTA".equals(u.getTipo())){dono(v,u);return;}
         if(!"PASSAGEIRO".equals(u.getTipo())||!vinculos.existsByTurmaIdAndAlunoIdAndStatus(v.getTurma().getId(),u.getId(),"APROVADO"))
             throw new AccessDeniedException("Passageiro sem autorização nesta viagem.");
+        // Matrícula da turma não equivale a embarque aprovado nesta execução pública.
+        // O snapshot operacional congela os participantes do dia e sentido corretos.
+        if("PUBLICA".equals(v.getModalidade())){
+            var operacao=operacoes.findByTipoAndReferenciaId(TipoOperacao.VIAGEM,v.getId())
+                .orElseThrow(()->new AccessDeniedException("Passageiro sem autorização nesta viagem."));
+            if(registros.findByOperacaoIdAndAlunoId(operacao.id,u.getId()).isEmpty())
+                throw new AccessDeniedException("Passageiro sem autorização nesta viagem.");
+        }
     }
     private boolean ativo(Viagem v){return "EM_ANDAMENTO".equals(v.getStatus());}
     @Transactional(noRollbackFor = GpsRejeitado.class)

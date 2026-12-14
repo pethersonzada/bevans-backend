@@ -85,4 +85,57 @@ public class CatalogoService {
         }).toList();
         return new PaginaDTO<>(itens,page.getTotalElements(),page.getNumber(),page.getSize(),page.getTotalPages());
     }
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager em;
+
+    // Projeção escalar: nenhuma entidade ou coleção lazy é hidratada por item.
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public CursorCatalogoDTO buscarCursor(FiltroCatalogo f,String origem,ModoRota modo,Long cursor,int tamanho,
+                                          Long usuarioId,boolean somenteFavoritas) {
+        if(cursor!=null&&cursor<=0||tamanho<1||tamanho>50)throw new IllegalArgumentException("Cursor positivo e tamanho 1..50.");
+        String origemNormalizada=filtro(origem);
+        CriteriaBuilder b=em.getCriteriaBuilder();
+        CriteriaQuery<jakarta.persistence.Tuple> query=b.createTupleQuery();
+        Root<RotaPublica> r=query.from(RotaPublica.class);
+        Join<RotaPublica,Turma> t=r.join("turma");
+        Join<Turma,Usuario> m=t.join("motorista",JoinType.LEFT);
+        List<Predicate> p=new ArrayList<>();
+        p.add(especificacao(f).toPredicate(r,query,b));
+        if(cursor!=null)p.add(b.greaterThan(r.<Long>get("id"),cursor));
+        if(origemNormalizada!=null)p.add(contem(b,r.get("origemNome"),origemNormalizada));
+        if(modo!=null)p.add(b.equal(r.get("modo"),modo));
+        if(somenteFavoritas) {
+            if(usuarioId==null)throw new org.springframework.security.access.AccessDeniedException("Sessão inválida.");
+            Subquery<Long> sub=query.subquery(Long.class);Root<FavoritoRota> fav=sub.from(FavoritoRota.class);
+            sub.select(fav.get("id")).where(b.equal(fav.get("usuario").get("id"),usuarioId),
+                b.equal(fav.get("rota").get("id"),r.get("id")),b.isTrue(fav.get("ativo")));
+            p.add(b.exists(sub));
+        }
+        query.multiselect(r.get("id"),t.get("id"),r.get("nome"),m.get("nome"),r.get("cidade"),r.get("categoria"),
+            r.get("modo"),r.get("origemNome"),r.get("destinoNome"),r.get("campus"),r.get("regiao"),t.get("turno"),
+            r.get("horarioIda"),r.get("horarioVolta"),t.get("capacidade"));
+        query.where(b.and(p.toArray(Predicate[]::new))).orderBy(b.asc(r.get("id")));
+        var encontrados=em.createQuery(query).setMaxResults(tamanho+1).getResultList();
+        if(encontrados.isEmpty())return new CursorCatalogoDTO(List.of(),null);
+        boolean mais=encontrados.size()>tamanho;
+        var linhas=encontrados.subList(0,Math.min(tamanho,encontrados.size()));
+        List<Long> ids=linhas.stream().map(v->v.get(0,Long.class)).toList();
+        List<Long> turmas=linhas.stream().map(v->v.get(1,Long.class)).toList();
+        Map<Long,Long> ocupacao=vinculos.ocupacaoDasTurmas(turmas).stream()
+            .collect(Collectors.toMap(AlunoTurmaRepository.OcupacaoTurma::getTurmaId,AlunoTurmaRepository.OcupacaoTurma::getOcupados));
+        Map<Long,List<java.time.DayOfWeek>> dias=rotas.diasDasRotas(ids).stream().collect(Collectors.groupingBy(
+            RotaPublicaRepository.DiaRota::getRotaId,Collectors.mapping(RotaPublicaRepository.DiaRota::getDia,Collectors.toList())));
+        Set<Long> favoritas=usuarioId==null?Set.of():new HashSet<>(favoritos.idsFavoritos(usuarioId,ids));
+        List<CursorCatalogoDTO.Item> itens=linhas.stream().map(v->{
+            Long id=v.get(0,Long.class),turma=v.get(1,Long.class);Integer cap=v.get(14,Integer.class);
+            long usados=ocupacao.getOrDefault(turma,0L);
+            return new CursorCatalogoDTO.Item(id,turma,v.get(2,String.class),v.get(3,String.class),v.get(4,String.class),
+                v.get(5,CategoriaRota.class),v.get(6,ModoRota.class),v.get(7,String.class),v.get(8,String.class),
+                v.get(9,String.class),v.get(10,String.class),v.get(11,String.class),
+                dias.getOrDefault(id,List.of()).stream().sorted().toList(),v.get(12,java.time.LocalTime.class),v.get(13,java.time.LocalTime.class),
+                new VagasTurmaDTO(cap,usados,cap==null?null:Math.max(0L,cap.longValue()-usados),cap!=null),favoritas.contains(id));
+        }).toList();
+        return new CursorCatalogoDTO(itens,mais?ids.get(ids.size()-1):null);
+    }
 }

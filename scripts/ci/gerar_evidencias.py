@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 SUITES_POSTGRES_OBRIGATORIAS = frozenset({
     "AutenticacaoPerfilPostgresIT",
     "OperacaoPostgresIT",
+    "ConcorrenciaOperacionalPostgresIT",
     "TurmaCapacidadePostgresIT",
     "UpgradeMainSchemaPostgresIT",
 })

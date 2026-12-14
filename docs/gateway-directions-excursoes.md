@@ -3,3 +3,6 @@ POST /excursoes/{excursaoId}/execucoes/{execucaoId}/directions, motorista organi
 
 ## Sequência de migrações
 No candidato experimental cumulativo, a reserva operacional ocupa 039-reserva-atualizacao.sql e o gateway ocupa 040-directions-excursoes.sql. O SQL de ambas permanece intacto. Não aplicar em produção sem aprovação da integração e autorização explícita.
+
+## Progressão oficial experimental
+GET /operacoes/EXCURSAO/{execucaoId}/progresso devolve excursaoId, execucaoId, revisao da operação e indicesPendentes do snapshot. PUT /operacoes/EXCURSAO/{execucaoId}/paradas/conclusao recebe revisao e indice; exige a próxima parada e resolução explícita dos participantes. GPS não conclui nada. O gateway aceita apenas o prefixo pendente, máximo 24 destinos (índice 0 é permitido apenas se a origem não foi cadastrada). Revisão muda com a conclusão persistida e invalidação após correções. A revisão do gateway passa a ser a do progresso, não a versão cadastral da execução. A identidade permanece excursão + execução. Contratos do passageiro autenticado: GET minha, GET minha/historico, PUT minha/estado sob /operacoes/EXCURSAO/{execucaoId}; vinculação confirmada pelo UID. Nenhuma migration adicional.

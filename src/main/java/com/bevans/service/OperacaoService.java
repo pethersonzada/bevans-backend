@@ -656,6 +656,85 @@ public class OperacaoService {
         var pontos=lerRoteiro(o.getRoteiroEfetivo());
         return new OperacaoDTO.Snapshot(painel(TipoOperacao.VIAGEM,ref,uid),pontos,conclusoesValidas(o,pontos,registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id)));
     }
+    /** Snapshot e progressão da excursão sob o mesmo lock das mutações operacionais. */
+    public record ProgressoExcursao(Long excursaoId,Long execucaoId,long revisao,List<Integer> indicesPendentes){}
+    public record ConclusaoExcursao(Long revisao,Integer indice){}
+    private List<PontoRoteiroExcursaoDTO> pontosExcursao(OperacaoViagem o){
+        if(o.execucao==null||o.execucao.getSnapshotVersao()!=1)throw conflito("Roteiro de excursão indisponível.");
+        var pontos=lerJson(o.execucao.getRoteiroJson(),new TypeReference<List<PontoRoteiroExcursaoDTO>>(){});
+        if(pontos==null||pontos.isEmpty()||pontos.stream().anyMatch(p->p==null||p.tipo()==null||p.participantes()==null))throw conflito("Roteiro de excursão indisponível.");
+        return pontos;
+    }
+    static boolean paradaExcursaoResolvida(PontoRoteiroExcursaoDTO p,Map<Long,EstadoOperacional> estados){
+        boolean desembarque=Set.of("DESEMBARQUE","DESTINO").contains(p.tipo());
+        if(!Set.of("COLETA","DESEMBARQUE","DESTINO").contains(p.tipo()))return false;
+        for(var a:p.participantes()){
+            var estado=estados.get(a.inscricaoId());
+            if(estado==null||estado==EstadoOperacional.AGUARDANDO||(desembarque&&estado==EstadoOperacional.EMBARCADO))return false;
+        }
+        return !"DESTINO".equals(p.tipo())||estados.values().stream().allMatch(e->e==EstadoOperacional.DESEMBARCADO||e==EstadoOperacional.NAO_EMBARCOU);
+    }
+    private Map<Long,EstadoOperacional> estadosExcursao(OperacaoViagem o){
+        var estados=new HashMap<Long,EstadoOperacional>();
+        for(var r:registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id))if(!r.revogado&&r.inscricao!=null)estados.put(r.inscricao.getId(),r.estado);
+        return estados;
+    }
+    private int primeiroDestino(List<PontoRoteiroExcursaoDTO> pontos){return "ORIGEM".equals(pontos.getFirst().tipo())?1:0;}
+    private String chaveExcursao(int i){return "EXCURSAO:"+i;}
+    private List<Integer> pendentesExcursao(OperacaoViagem o,List<PontoRoteiroExcursaoDTO> pontos,Map<Long,EstadoOperacional> estados){
+        var pendentes=new ArrayList<Integer>();boolean pendente=false;
+        for(int i=primeiroDestino(pontos);i<pontos.size();i++){
+            if(!pendente&&(!Objects.equals(o.getConclusoesParadas().get(chaveExcursao(i)),o.getOrdemRevisao())||!paradaExcursaoResolvida(pontos.get(i),estados)))pendente=true;
+            if(pendente)pendentes.add(i);
+        }
+        return List.copyOf(pendentes);
+    }
+    private OperacaoViagem operacaoExcursaoAtiva(Long ref,String uid){
+        var o=buscar(TipoOperacao.EXCURSAO,ref);dono(o,uid);lock(o);dono(o,uid);
+        if(!ativa(o)||o.execucao.getExcursao().getEstado()!=EstadoExcursao.PUBLICADA||!Objects.equals(o.execucao.getExcursao().getOrganizador().getId(),o.motorista.getId()))throw conflito("Execução indisponível.");
+        return o;
+    }
+    private ProgressoExcursao progresso(OperacaoViagem o){
+        return new ProgressoExcursao(o.execucao.getExcursao().getId(),o.execucao.getId(),o.versao,pendentesExcursao(o,pontosExcursao(o),estadosExcursao(o)));
+    }
+    @Transactional
+    public ProgressoExcursao progressoExcursao(Long ref,String uid){return progresso(operacaoExcursaoAtiva(ref,uid));}
+    @Transactional
+    public ProgressoExcursao concluirParadaExcursao(Long ref,String uid,ConclusaoExcursao pedido){
+        var o=operacaoExcursaoAtiva(ref,uid);
+        if(pedido==null||pedido.revisao()==null||pedido.indice()==null||pedido.revisao()!=o.versao)throw conflito("Consulte a progressão oficial.");
+        var pontos=pontosExcursao(o);var estados=estadosExcursao(o);var pendentes=pendentesExcursao(o,pontos,estados);
+        if(pendentes.isEmpty()||!Objects.equals(pendentes.getFirst(),pedido.indice())||!paradaExcursaoResolvida(pontos.get(pedido.indice()),estados))
+            throw conflito("Resolva os passageiros e confirme a próxima parada oficial.");
+        o.getConclusoesParadas().put(chaveExcursao(pedido.indice()),o.getOrdemRevisao());
+        em.flush();
+        return progresso(o);
+    }
+    static boolean janelaExcursaoValida(List<Integer> pendentes,int inicio,int fim){
+        return pendentes!=null&&!pendentes.isEmpty()&&inicio>=0&&fim>=inicio&&fim-inicio<24
+            &&pendentes.getFirst()==inicio&&fim<=pendentes.getLast()
+            &&pendentes.subList(0,fim-inicio+1).equals(java.util.stream.IntStream.rangeClosed(inicio,fim).boxed().toList());
+    }
+    private void invalidarConclusoesExcursao(OperacaoViagem o){
+        if(o.getConclusoesParadas().isEmpty())return;
+        var pendentes=pendentesExcursao(o,pontosExcursao(o),estadosExcursao(o));
+        for(int i:pendentes)o.getConclusoesParadas().remove(chaveExcursao(i));
+    }
+    private RegistroOperacional propriaExcursao(OperacaoViagem o,String uid){
+        var u=usuario(uid);
+        if(!"PASSAGEIRO".equals(u.getTipo())||o.execucao==null||o.execucao.getExcursao().getEstado()==EstadoExcursao.CANCELADA)throw naoEncontrado();
+        var matches=registros.findByOperacaoIdOrderByOrdemAscIdAsc(o.id).stream().filter(r->!r.revogado&&r.inscricao!=null
+            &&r.inscricao.getEstado()==StatusInscricaoExcursao.CONFIRMADA&&Objects.equals(r.inscricao.getExcursao().getId(),o.execucao.getExcursao().getId())
+            &&r.inscricao.getPassageiro()!=null&&Objects.equals(r.inscricao.getPassageiro().getId(),u.getId())).toList();
+        if(matches.size()!=1)throw naoEncontrado();
+        return matches.getFirst();
+    }
+    @Transactional(readOnly=true) public OperacaoDTO.Registro minhaExcursao(Long ref,String uid){return dto(propriaExcursao(buscar(TipoOperacao.EXCURSAO,ref),uid));}
+    @Transactional(readOnly=true) public List<OperacaoDTO.Evento> historicoMinhaExcursao(Long ref,String uid){return historico(propriaExcursao(buscar(TipoOperacao.EXCURSAO,ref),uid));}
+    @Transactional public OperacaoDTO.Registro alterarMinhaExcursao(Long ref,String uid,OperacaoDTO.Alteracao d){
+        var o=buscar(TipoOperacao.EXCURSAO,ref);lock(o);var r=propriaExcursao(o,uid);
+        return alterar(o,r,d,"USUARIO:"+usuario(uid).getId(),"PASSAGEIRO",false);
+    }
     // Solicitações são vinculadas à execução, não ao status diário genérico.
     private Usuario passageiroAlteracao(OperacaoViagem o,String uid){
         var u=usuario(uid);
@@ -1055,7 +1134,7 @@ public class OperacaoService {
                 o.getConclusoesParadas().keySet().retainAll(validas);
             }
             publisher.publishEvent(new EventosDeViagem.Radar(o.referenciaId));
-        }
+        }else invalidarConclusoesExcursao(o);
         publisher.publishEvent(new EventosDeViagem.Operacao(o.id,r.id,corrigir?"ESTADO_CORRIGIDO":r.estado==EstadoOperacional.EMBARCADO?"EMBARQUE_CONFIRMADO":r.estado==EstadoOperacional.DESEMBARCADO?"DESEMBARQUE_CONFIRMADO":"NAO_EMBARCOU","REGISTRO:"+r.id+":"+r.versao));return dto(r);
     }
     @Transactional(readOnly=true) public List<OperacaoDTO.Evento> historico(TipoOperacao tipo,Long ref,Long registro,String uid){var o=buscar(tipo,ref);dono(o,uid);var r=registros.findById(registro).filter(v->v.operacao.id.equals(o.id)).orElseThrow(this::naoEncontrado);return historico(r);}

@@ -2,15 +2,15 @@ package com.bevans.security;
 import com.bevans.controller.ExcursaoController;
 import com.bevans.service.ExcursaoService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(controllers=ExcursaoController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class ExcursaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean ExcursaoService service;
+    @MockitoBean ExcursaoService service;
     @Test void exigeTokenFirebase() throws Exception {mvc.perform(get("/excursoes")).andExpect(status().isUnauthorized());verifyNoInteractions(service);}
     @Test void passageiroNaoPodeGerenciarExcursao() throws Exception {
         identidade("passageiro",usuario(2,"PASSAGEIRO"));try(var ignored=firebase("valido","passageiro")){

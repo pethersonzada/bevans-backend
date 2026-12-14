@@ -101,11 +101,15 @@ public class OrcamentoMatrizViaria {
 
     /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
     @Transactional(propagation=Propagation.MANDATORY)
-    public long reservarNavegacao(Long viagem){
+    public long reservarNavegacao(Long viagem){return reservarNavegacao(viagem,false);}
+    @Transactional(propagation=Propagation.MANDATORY)
+    public long reservarNavegacaoExcursao(Long execucao){return reservarNavegacao(execucao,true);}
+    private static String sqlNavegacao(String texto,boolean excursao){return excursao?texto.replace("mapbox_navegacao","mapbox_excursao_navegacao").replace("viagem_id","execucao_id"):texto;}
+    private long reservarNavegacao(Long viagem,boolean excursao){
         conferirDirectionsGlobal();
         var instante=clock.instant();
         var agora=java.sql.Timestamp.from(instante);
-        var valores=jdbc.queryForList("""
+        var valores=jdbc.queryForList(sqlNavegacao("""
             INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em,tokens,tokens_atualizados_em)
                 VALUES (?,1,?,2,?)
             ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,
@@ -116,13 +120,13 @@ public class OrcamentoMatrizViaria {
             WHERE LEAST(3,(ROUND(n.tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
                     (EXCLUDED.tokens_atualizados_em-COALESCE(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)))))/12)>=1
             RETURNING consultas
-            """,Long.class,viagem,java.sql.Timestamp.from(instante.plusSeconds(15)),agora);
+            """,excursao),Long.class,viagem,java.sql.Timestamp.from(instante.plusSeconds(15)),agora);
         if(valores.isEmpty()){
-            long espera=jdbc.queryForObject("""
+            long espera=jdbc.queryForObject(sqlNavegacao("""
                 SELECT GREATEST(1,CEIL(12-LEAST(36,ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
                     (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))))::bigint
                 FROM mapbox_navegacao WHERE viagem_id=?
-                """,Long.class,agora,agora,viagem);
+                """,excursao),Long.class,agora,agora,viagem);
             throw new Indisponivel("EmCurso",espera);
         }
         try{reservarDirectionsGlobal(true);}
@@ -137,15 +141,18 @@ public class OrcamentoMatrizViaria {
 
     /** Devolve somente crédito do bucket, nunca o contador de chamadas nem as cotas globais. */
     @Transactional(propagation=Propagation.REQUIRES_NEW)
-    public void devolverTokenNavegacao(Long viagem){
+    public void devolverTokenNavegacao(Long viagem){devolverTokenNavegacao(viagem,false);}
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void devolverTokenNavegacaoExcursao(Long execucao){devolverTokenNavegacao(execucao,true);}
+    private void devolverTokenNavegacao(Long viagem,boolean excursao){
         var agora=java.sql.Timestamp.from(clock.instant());
-        jdbc.update("""
+        jdbc.update(sqlNavegacao("""
             UPDATE mapbox_navegacao SET
                 tokens=LEAST(3,(ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
                     (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))/12+1),
                 tokens_atualizados_em=GREATEST(tokens_atualizados_em,CAST(? AS timestamptz))
             WHERE viagem_id=?
-            """,agora,agora,agora,viagem);
+            """,excursao),agora,agora,agora,viagem);
     }
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void suspender(String produto,String retryAfter){

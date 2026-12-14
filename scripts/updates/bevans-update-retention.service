@@ -1,0 +1,13 @@
+[Unit]
+Description=Retencao de atualizacoes privadas BeVans
+ConditionPathIsDirectory=/var/lib/bevans/updates
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/bevans-publish-update --prune
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bevans/updates

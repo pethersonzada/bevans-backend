@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class DistribuicaoAtualizacaoHttpTest {
  static final Path root;
- static {try{root=Files.createTempDirectory("bevans-updates-test");Files.writeString(root.resolve("grants.txt"),"");}catch(Exception e){throw new ExceptionInInitializerError(e);}}
+ static {try{root=Files.createTempDirectory("bevans-updates-test");Files.writeString(root.resolve("grants.txt"),"");Files.createFile(root.resolve("read.lock"));}catch(Exception e){throw new ExceptionInInitializerError(e);}}
  @DynamicPropertySource static void props(DynamicPropertyRegistry r){r.add("app.updates.distribution.root",root::toString);}
  @Autowired MockMvc mvc;@Autowired UsuarioRepository usuarios;
  @Test void autenticacaoGrantCanalRevogacaoEmCadaRange()throws Exception{

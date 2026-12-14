@@ -139,7 +139,7 @@ def inventory(root,policy,now,active=None):
             require(VERSION.fullmatch(name) and int(name)<=2147483647,"entrada de canal desconhecida")
             release_dir(path)
             versions[int(name)]=path
-        require(not versions or current in versions,"current ausente ou invalido")
+        require((current is None and not versions) or current in versions,"current ausente ou invalido")
         require(previous is None or previous in versions,"previous invalido")
         # Uma versão posterior ao current pode ser rollback ou publicação interrompida:
         # preservá-la para diagnóstico, nunca decidir automaticamente o seu destino.

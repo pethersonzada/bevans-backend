@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ExecucaoExcursaoService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private ReservaAtualizacaoService reservasAtualizacao;
     private final ExecucaoExcursaoRepository execucoes;private final ExcursaoRepository excursoes;
     private final ExcursaoService administracao;private final RoteiroExcursaoService roteiros;private final EntityManager em;private final Clock clock;
     // Snapshot interno versionado, sem desserialização polimórfica nem datas nos pontos.
@@ -54,6 +55,7 @@ public class ExecucaoExcursaoService {
     @Transactional
     public ExecucaoExcursaoDTO iniciarComPlano(Long id, String uid, String sentido, boolean otimizar, Plano plano) {
         var e=lock(id,uid);
+        if(reservasAtualizacao!=null)reservasAtualizacao.conferirInicio(e.getOrganizador().getId());
         if(!"IDA".equals(sentido)&&!"VOLTA".equals(sentido))throw new IllegalArgumentException("Informe IDA ou VOLTA.");
         var existente=execucoes.findByExcursaoIdAndSentido(id,sentido).orElse(null);
         if(existente!=null){em.refresh(existente);if(existente.getEstado()==EstadoExecucaoExcursao.EM_ANDAMENTO)return dto(existente);throw new com.bevans.exception.ConflitoOperacionalException("EXECUCAO_EXISTENTE","Este sentido já foi executado ou cancelado.");}

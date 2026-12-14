@@ -1,5 +1,6 @@
 BEGIN;
--- 039 reservado ao PR #140. Não alterar tabelas de viagens regulares.
+-- Numeração provisória desta branch independente. Reconciliar para 040 após #140.
+-- Não alterar tabelas de viagens regulares.
 CREATE TABLE IF NOT EXISTS mapbox_excursao_navegacao (
     execucao_id bigint PRIMARY KEY REFERENCES execucoes_excursao(id) ON DELETE CASCADE,
     consultas bigint NOT NULL CHECK (consultas>=1),

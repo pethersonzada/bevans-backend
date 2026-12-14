@@ -22,7 +22,7 @@ public class ReservaAtualizacaoFilter extends OncePerRequestFilter {
     }
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)throws IOException,ServletException{
         var a=SecurityContextHolder.getContext().getAuthentication();
-        String path=request.getServletPath();
+        String path=request.getRequestURI().substring(request.getContextPath().length());
         if(a==null||!a.isAuthenticated()||"anonymousUser".equals(a.getPrincipal())||!protegida(request.getMethod(),path)){
             chain.doFilter(request,response);return;
         }

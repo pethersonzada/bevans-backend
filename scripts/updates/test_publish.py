@@ -1,0 +1,41 @@
+import io, json, pathlib, subprocess, tarfile, tempfile, unittest, hashlib, base64
+from publish import publish, rollback, CERT
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
+        for c in ("stable","experimental"):(self.root/c).mkdir()
+        self.key=self.root/"key.pem"
+        subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048","-out",str(self.key)],check=True,stderr=subprocess.DEVNULL)
+        subprocess.run(["openssl","pkey","-in",str(self.key),"-pubout","-out",str(self.root/"manifest-public.pem")],check=True)
+    def tearDown(self):self.tmp.cleanup()
+    def bundle(self,v,channel="stable",missing=False,tamper=False,traversal=False):
+        files={};arts=[]
+        for variant,abis in [("arm64",["arm64-v8a"]),("universal",["arm64-v8a","armeabi-v7a","x86","x86_64"])]:
+            name="bevans-"+variant+".apk";data=b"synthetic-"+variant.encode();files[name]=data
+            arts.append(dict(variant=variant,abis=abis,url=f"/atualizacoes/distribuicao/{channel}/{v}/{variant}/apk",bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
+        raw=json.dumps(dict(schema=2,channel=channel,versionCode=v,packageName="com.bevans.app",certificateSha256=CERT,artifacts=arts)).encode()
+        files["update-manifest.json"]=raw
+        files["update-manifest.json.sig"]=base64.b64encode(subprocess.check_output(["openssl","dgst","-sha256","-sign",str(self.key)],input=raw))
+        files["checksums.sha256"]="".join(f"{a['sha256']}  bevans-{a['variant']}.apk\n" for a in arts).encode()
+        files["release-notes.md"]=b"synthetic"
+        if missing:del files["bevans-arm64.apk"]
+        if tamper:files["bevans-arm64.apk"]=b"corrupt"
+        if traversal:files["../evil"]=b"bad"
+        out=io.BytesIO()
+        with tarfile.open(fileobj=out,mode="w") as tar:
+            for name,data in files.items():
+                member=tarfile.TarInfo(name);member.size=len(data);tar.addfile(member,io.BytesIO(data))
+        out.seek(0);return out
+    def test_monotonic_atomic_and_rollback(self):
+        self.assertEqual(("stable",11),publish(self.bundle(11),self.root,1000000,0,10))
+        for b in [self.bundle(12,missing=True),self.bundle(12,tamper=True),self.bundle(12,traversal=True),self.bundle(11,"experimental")]:
+            with self.assertRaises(ValueError):publish(b,self.root,1000000,0,10)
+            self.assertEqual("11",(self.root/"stable/current").read_text().strip())
+        self.assertEqual(("stable",12),publish(self.bundle(12),self.root,1000000,0,10))
+        self.assertEqual(("stable",11),rollback(self.root,"stable"))
+        self.assertEqual("12",(self.root/"highwater").read_text().strip())
+        with self.assertRaises(ValueError):publish(self.bundle(12,"experimental"),self.root,1000000,0,10)
+    def test_quota(self):
+        with self.assertRaises(ValueError):publish(self.bundle(11),self.root,1,0,10)
+        self.assertFalse((self.root/"stable/current").exists())
+if __name__=="__main__":unittest.main()

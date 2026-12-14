@@ -2,7 +2,7 @@
 """Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
 import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
 from bevans_retention import (CHANNELS, Policy, MARGIN, lock, safe_root, safe_stat, number,
-    capacity_config, prune, prune_locked, totals, audit)
+    capacity_config, prune, prune_locked, totals, audit, INCOMING, release_dir, require, fsync_dir)
 from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
@@ -11,14 +11,6 @@ CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8"
 LIMITS={"update-manifest.json":65536,"update-manifest.json.sig":8192,
         "bevans-arm64.apk":2147483647,"bevans-universal.apk":2147483647,
         "checksums.sha256":4096,"release-notes.md":65536}
-
-def require(ok, message):
-    if not ok: raise ValueError(message)
-
-def fsync_dir(path):
-    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
-    try: os.fsync(fd)
-    finally: os.close(fd)
 
 def atomic_text(path,value):
     fd,tmp=tempfile.mkstemp(prefix=".pointer-",dir=path.parent)
@@ -39,6 +31,10 @@ def hash_stream(f):
     return h.hexdigest()
 
 def verify(folder,root):
+    release_dir(folder)
+    for name,limit in LIMITS.items():
+        require(safe_stat(folder/name).st_size<=limit,"arquivo excede limite")
+    safe_stat(root/"manifest-public.pem")
     raw=(folder/"update-manifest.json").read_bytes()
     signature=base64.b64decode((folder/"update-manifest.json.sig").read_text().strip(),validate=True)
     with tempfile.NamedTemporaryFile() as sig:
@@ -80,10 +76,11 @@ def publish_locked(stream,root,quota,reserve,baseline,policy):
     safe_root(root);capacity_config(quota,reserve)
     require(type(baseline) is int and baseline>=0,"baseline invalida")
     used,_=totals(root)
-    require(used<=quota,"cota inicial excedida; executar retencao independente")
+    staging=sum(totals(x)[0] for x in root.iterdir() if INCOMING.fullmatch(x.name))
+    require(used-staging<=quota and staging<=quota,"cota inicial excedida; executar retencao independente")
     # Staging é temporário, limitado à própria cota e à reserva física.
     # Nenhum release é removido antes da validação completa do candidato.
-    budget=min(quota-MARGIN,shutil.disk_usage(root).free-reserve-MARGIN)
+    budget=min(quota-staging-MARGIN,shutil.disk_usage(root).free-reserve-MARGIN)
     require(budget>0,"sem espaco autorizado")
     with tempfile.TemporaryDirectory(prefix=".incoming-",dir=root) as temp:
         folder=Path(temp);seen=set();total=0
@@ -94,7 +91,18 @@ def publish_locked(stream,root,quota,reserve,baseline,policy):
                 require(0<member.size<=LIMITS[name] or name=="release-notes.md" and member.size==0,"tamanho recusado")
                 total+=member.size;require(total<=budget and shutil.disk_usage(root).free>=reserve+member.size+MARGIN,"limite de armazenamento")
                 with tar.extractfile(member) as src,(folder/name).open("xb") as out:
-                    shutil.copyfileobj(src,out,1024*1024);out.flush();os.fsync(out.fileno())
+                    if member.size:
+                        # Linux: reservar os blocos antes de aceitar o corpo. Se o FS
+                        # não suporta prealocação, falhar fechado, sem ativar release.
+                        os.posix_fallocate(out.fileno(),0,member.size)
+                    require(shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
+                    remaining=member.size
+                    while remaining:
+                        block=src.read(min(1024*1024,remaining))
+                        require(block and shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
+                        out.write(block);remaining-=len(block)
+                    out.flush();os.fsync(out.fileno())
+                    require(shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
                 require((folder/name).stat().st_size==member.size,"transferencia incompleta")
                 seen.add(name)
         require(seen==set(LIMITS),"bundle incompleto")

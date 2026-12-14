@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.*;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.security.*;
@@ -30,6 +29,7 @@ public class DistribuicaoAtualizacaoService {
     private final ExclusaoContaRepository exclusoes;
     private final Path root;
     private final LeituraDistribuicaoLock leitura;
+    private final IntegridadeApk integridade=new IntegridadeApk();
     private final ObjectMapper json=new ObjectMapper();
     private final Semaphore streams=new Semaphore(4,true);
     private final Set<String> ativos=new HashSet<>();
@@ -165,13 +165,12 @@ public class DistribuicaoAtualizacaoService {
             var a=artifact(c,v,variant,release(c,v));
             try(var file=FileChannel.open(a.path,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
                 exigir(file.size()==a.bytes);
-                var digest=MessageDigest.getInstance("SHA-256");var buffer=ByteBuffer.allocate(65536);
-                while(file.read(buffer)>0){buffer.flip();digest.update(buffer);buffer.clear();}
-                exigir(HexFormat.of().formatHex(digest.digest()).equals(a.sha256));
+                response.setHeader("Cache-Control","no-store");
                 Intervalo i;
                 try{i=intervalo(range,a.bytes);}catch(ResponseStatusException e){
                     response.setStatus(416);response.setHeader("Content-Range","bytes */"+a.bytes);return;
                 }
+                var selo=integridade.validar(a.path,file,a.bytes,a.sha256);
                 response.setStatus(i.parcial?206:200);
                 response.setContentType("application/vnd.android.package-archive");
                 response.setHeader("Cache-Control","no-store");
@@ -179,11 +178,11 @@ public class DistribuicaoAtualizacaoService {
                 response.setHeader("Content-Disposition","attachment; filename=bevans-"+variant+".apk");
                 response.setHeader("ETag","\""+a.sha256+"\"");
                 if(i.parcial)response.setHeader("Content-Range","bytes "+i.start+"-"+i.end+"/"+a.bytes);
-                long rest=i.end-i.start+1;response.setContentLengthLong(rest);file.position(i.start);
-                var out=response.getOutputStream();byte[] bytes=new byte[65536];
-                while(rest>0){ByteBuffer buf=ByteBuffer.wrap(bytes,0,(int)Math.min(rest,bytes.length));int n=file.read(buf);if(n<=0)throw new EOFException();out.write(bytes,0,n);rest-=n;}
+                response.setContentLengthLong(i.end-i.start+1);
+                var out=response.getOutputStream();
+                integridade.transferir(file,selo,i.start,i.end,out);
                 out.flush();
-            }catch(NoSuchAlgorithmException e){throw erro(HttpStatus.SERVICE_UNAVAILABLE);}
+            }catch(IntegridadeApk.Invalido e){if(response.isCommitted())throw e;response.reset();throw erro(HttpStatus.SERVICE_UNAVAILABLE);}
         }finally{sair(uid);}
     }
 }

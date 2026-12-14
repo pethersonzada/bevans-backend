@@ -57,6 +57,13 @@ class DistribuicaoAtualizacaoServiceTest {
         status(404,()->service.autorizar("a","stable",41,"arm64"));status(404,()->service.autorizar("a","../stable",42,"arm64"));
         status(404,()->service.autorizar("a","stable",42,"../arm64"));
     }
+    @Test void cacheQuenteNaoServeArquivoAdulteradoComMtimeRestaurado()throws Exception{
+        var r=new MockHttpServletResponse();service.baixar("a","stable",42,"arm64","bytes=0-1",r);
+        assertArrayEquals(new byte[]{1,2},r.getContentAsByteArray());
+        Path p=root.resolve("stable/42/bevans-arm64.apk");var mtime=Files.getLastModifiedTime(p);
+        Files.write(p,new byte[]{9,2,3,4,5});Files.setLastModifiedTime(p,mtime);
+        status(503,()->service.baixar("a","stable",42,"arm64","bytes=0-1",new MockHttpServletResponse()));
+    }
     @Test void manifestoAdulteradoEApkIncorreto()throws Exception{
         Path v=root.resolve("stable/42");
         Files.write(v.resolve("bevans-arm64.apk"),new byte[]{0,2,3,4,5});

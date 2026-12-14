@@ -29,6 +29,7 @@ public class DistribuicaoAtualizacaoService {
     private final UsuarioRepository usuarios;
     private final ExclusaoContaRepository exclusoes;
     private final Path root;
+    private final LeituraDistribuicaoLock leitura;
     private final ObjectMapper json=new ObjectMapper();
     private final Semaphore streams=new Semaphore(4,true);
     private final Set<String> ativos=new HashSet<>();
@@ -37,6 +38,7 @@ public class DistribuicaoAtualizacaoService {
     public DistribuicaoAtualizacaoService(UsuarioRepository usuarios,ExclusaoContaRepository exclusoes,
             @Value("${app.updates.distribution.root:/var/lib/bevans/updates}") String root){
         this.usuarios=usuarios;this.exclusoes=exclusoes;this.root=Path.of(root).toAbsolutePath().normalize();
+        this.leitura=new LeituraDistribuicaoLock(this.root);
     }
     private static ResponseStatusException erro(HttpStatus s){return new ResponseStatusException(s,"Distribuição indisponível.");}
     private static void exigir(boolean ok){if(!ok)throw erro(HttpStatus.SERVICE_UNAVAILABLE);}
@@ -128,9 +130,18 @@ public class DistribuicaoAtualizacaoService {
         }catch(IOException e){throw erro(HttpStatus.SERVICE_UNAVAILABLE);}
         throw erro(HttpStatus.NOT_FOUND);
     }
-    public Disponivel versao(String uid,String c){acesso(uid,c);int v=atual(c);release(c,v);return new Disponivel(c,v);}
-    public byte[] manifesto(String uid,String c,int v,boolean assinatura){acesso(uid,c);var r=release(c,v);return assinatura?r.signature:r.raw;}
-    public Autorizacao autorizar(String uid,String c,int v,String variant){acesso(uid,c);var a=artifact(c,v,variant,release(c,v));return new Autorizacao(path(c,v,variant),a.bytes,a.sha256);}
+    public Disponivel versao(String uid,String c){
+        acesso(uid,c);
+        try(var lease=leitura.entrar()){int v=atual(c);release(c,v);return new Disponivel(c,v);}
+    }
+    public byte[] manifesto(String uid,String c,int v,boolean assinatura){
+        acesso(uid,c);
+        try(var lease=leitura.entrar()){var r=release(c,v);return assinatura?r.signature:r.raw;}
+    }
+    public Autorizacao autorizar(String uid,String c,int v,String variant){
+        acesso(uid,c);
+        try(var lease=leitura.entrar()){var a=artifact(c,v,variant,release(c,v));return new Autorizacao(path(c,v,variant),a.bytes,a.sha256);}
+    }
     record Intervalo(long start,long end,boolean parcial){}
     static Intervalo intervalo(String range,long size){
         if(range==null)return new Intervalo(0,size-1,false);
@@ -150,7 +161,7 @@ public class DistribuicaoAtualizacaoService {
     public void baixar(String uid,String c,int v,String variant,String range,HttpServletResponse response)throws IOException{
         acesso(uid,c);
         if(!entrar(uid))throw erro(HttpStatus.TOO_MANY_REQUESTS);
-        try{
+        try(var lease=leitura.entrar()){
             var a=artifact(c,v,variant,release(c,v));
             try(var file=FileChannel.open(a.path,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
                 exigir(file.size()==a.bytes);

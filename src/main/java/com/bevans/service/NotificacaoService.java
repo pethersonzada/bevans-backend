@@ -72,6 +72,7 @@ public class NotificacaoService {
             if(!autorizacao.direto(evento.contextoTipo,evento.contextoId,evento.tipo,evento.usuarioId,evento.inscricaoId)){evento.estado="DESCARTADA";return;}
             salvar(evento,null,evento.usuarioId,evento.inscricaoId,agora);evento.estado="PROCESSADA";return;
         }
+        if(!autorizacao.operacaoDisponivel(evento.operacaoId)){evento.estado="DESCARTADA";return;}
         if(ContextoProximidadeService.TIPOS.contains(evento.tipo)&&!proximidade.valido(evento.operacaoId,evento.registroId,evento.tipo,evento.criadaEm)){evento.estado="DESCARTADA";return;}
         OperacaoViagem op=operacoes.findById(evento.operacaoId).orElseThrow();
         if(op.viagem!=null&&(op.viagem.getTurma().isExcluido()||!Objects.equals(op.motorista.getId(),op.viagem.getTurma().getMotorista().getId()))){evento.estado="DESCARTADA";return;}
@@ -118,6 +119,7 @@ public class NotificacaoService {
         case "VIAGEM_INICIADA"->"A viagem foi iniciada.";
         case "VIAGEM_FINALIZADA"->"A viagem foi finalizada.";
         case "VIAGEM_CANCELADA"->"A viagem foi cancelada.";
+        case "TURMA_EXCLUIDA"->"A turma foi encerrada. Os compromissos futuros foram cancelados.";
         case "EMBARQUE_CONFIRMADO"->"O embarque foi confirmado.";
         case "DESEMBARQUE_CONFIRMADO"->"O desembarque foi confirmado.";
         case "NAO_EMBARCOU"->"Foi registrada uma ausência de embarque.";
@@ -140,10 +142,22 @@ public class NotificacaoService {
     @Transactional(readOnly=true)
     public Page<NotificacaoDTO> listar(String uid,int pagina,int tamanho){
         if(pagina<0||tamanho<1||tamanho>50)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Paginação inválida");
-        return notificacoes.findByUsuarioId(usuario(uid),PageRequest.of(pagina,tamanho,Sort.by(Sort.Direction.DESC,"id"))).map(this::dto);
+        return notificacoes.findByUsuarioIdAndOcultadaEmIsNull(usuario(uid),PageRequest.of(pagina,tamanho,Sort.by(Sort.Direction.DESC,"id"))).map(this::dto);
     }
-    @Transactional(readOnly=true) public long naoLidas(String uid){return notificacoes.countByUsuarioIdAndLidaEmIsNull(usuario(uid));}
-    @Transactional public void ler(String uid,Long id){var n=notificacoes.findByIdAndUsuarioId(id,usuario(uid)).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(n.lidaEm==null)n.lidaEm=clock.instant();}
+    /** Localiza no histórico visível ordenado por ID, sem transferir páginas intermediárias.
+     * A leitura usa um snapshot único para a posição e o aviso, inclusive após limpeza concorrente. */
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public NotificacaoDTO.Localizacao localizar(String uid,Long id){
+        if(id==null||id<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Identificador inválido.");
+        Long usuarioId=usuario(uid);
+        var aviso=notificacoes.findByIdAndUsuarioIdAndOcultadaEmIsNull(id,usuarioId)
+                .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        long anteriores=notificacoes.countByUsuarioIdAndOcultadaEmIsNullAndIdGreaterThan(usuarioId,id);
+        return new NotificacaoDTO.Localizacao(dto(aviso),Math.toIntExact(anteriores/20));
+    }
+    @Transactional(readOnly=true) public long naoLidas(String uid){return notificacoes.countByUsuarioIdAndLidaEmIsNullAndOcultadaEmIsNull(usuario(uid));}
+    @Transactional public void ler(String uid,Long id){var n=notificacoes.findByIdAndUsuarioIdAndOcultadaEmIsNull(id,usuario(uid)).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(n.lidaEm==null)n.lidaEm=clock.instant();}
     @Transactional public void lerTodas(String uid){notificacoes.lerTodas(usuario(uid),clock.instant());}
+    @Transactional public void limpar(String uid){notificacoes.ocultarTodas(usuario(uid),clock.instant());}
     private NotificacaoDTO dto(Notificacao n){return new NotificacaoDTO(n.id,n.tipo,n.contextoTipo,n.contextoId,n.titulo,n.mensagem,n.criadaEm,n.lidaEm);}
 }

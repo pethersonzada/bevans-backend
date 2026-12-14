@@ -23,6 +23,7 @@ public class OrcamentoMatrizViaria {
     private final long alerta;
     @Value("${APP_MAPBOX_DIRECTIONS_GLOBAL_MONTHLY_REQUESTS:18000}") private long directionsMes=18000;
     @Value("${APP_MAPBOX_DIRECTIONS_DAILY_REQUESTS:600}") private long directionsDia=600;
+    @Value("${APP_MAPBOX_DIRECTIONS_ACTIVE_RESERVE_PERCENT:10}") private int reservaAtivas=10;
     @Value("${APP_MAPBOX_MATRIX_DAILY_ELEMENTS:3000}") private long matrixDia=3000;
 
     public static final class Indisponivel extends ResponseStatusException {
@@ -41,7 +42,7 @@ public class OrcamentoMatrizViaria {
         var agora=clock.instant();
         var limites=jdbc.queryForList("SELECT ate FROM mapbox_suspensao WHERE produto=?",java.sql.Timestamp.class,produto);
         return !limites.isEmpty()&&limites.getFirst().toInstant().isAfter(agora)
-            ? Math.max(1,java.time.Duration.between(agora,limites.getFirst().toInstant()).toSeconds()+1) : 0;
+            ? Math.max(1,(long)Math.ceil(java.time.Duration.between(agora,limites.getFirst().toInstant()).toNanos()/1_000_000_000.0)) : 0;
     }
     private void exigirDisponivel(String produto){
         long espera=segundosSuspensao(produto);
@@ -56,35 +57,95 @@ public class OrcamentoMatrizViaria {
             """,Long.class,dia(),produto,quantidade,teto);
         if(valores.isEmpty())throw new Indisponivel("Orcamento",0);
     }
-    private void reservarDirectionsGlobal(){
+    // Reserva de capacidade dentro dos tetos já existentes. Planejamento não
+    // pode consumir os últimos créditos reservados à navegação em curso.
+    private long tetoPlanejamento(long teto){
+        if(teto<1||reservaAtivas<0||reservaAtivas>100)return 0;
+        return teto-(teto/100*reservaAtivas+(teto%100)*reservaAtivas/100);
+    }
+    private void reservarDirectionsGlobal(boolean navegacao){
         exigirDisponivel("DIRECTIONS");
-        if(directionsMes<1)throw new Indisponivel("Orcamento",0);
+        long tetoMes=navegacao?directionsMes:tetoPlanejamento(directionsMes);
+        long tetoDia=navegacao?directionsDia:tetoPlanejamento(directionsDia);
+        if(tetoMes<1||tetoDia<1)throw new Indisponivel("Orcamento",0);
         var valores=jdbc.queryForList("""
             INSERT INTO consumo_matriz_viaria AS c(mes,modalidade,elementos) VALUES (?,'DIRECTIONS_TOTAL',1)
             ON CONFLICT(mes,modalidade) DO UPDATE SET elementos=c.elementos+1
             WHERE c.elementos<? RETURNING elementos
-            """,Long.class,mes(),directionsMes);
+            """,Long.class,mes(),tetoMes);
         if(valores.isEmpty())throw new Indisponivel("Orcamento",0);
-        reservarDia("DIRECTIONS",1,directionsDia);
+        reservarDia("DIRECTIONS",1,tetoDia);
     }
+    private void conferirDirectionsGlobal(){
+        exigirDisponivel("DIRECTIONS");
+        long mensal=jdbc.queryForObject("""
+            SELECT COALESCE((SELECT elementos FROM consumo_matriz_viaria
+                WHERE mes=? AND modalidade='DIRECTIONS_TOTAL'),0)
+            """,Long.class,mes());
+        long diario=jdbc.queryForObject("""
+            SELECT COALESCE((SELECT quantidade FROM consumo_mapbox_diario
+                WHERE dia=? AND produto='DIRECTIONS'),0)
+            """,Long.class,dia());
+        if(mensal>=directionsMes||diario>=directionsDia)
+            throw new Indisponivel("OrcamentoGlobal",esperaOrcamento(mensal>=directionsMes,diario>=directionsDia));
+    }
+
+    private long esperaOrcamento(boolean mensal,boolean diario){
+        var hoje=dia().toLocalDate();
+        var reset=mensal?hoje.withDayOfMonth(1).plusMonths(1):hoje.plusDays(1);
+        long segundos=java.time.Duration.between(clock.instant(),reset.atStartOfDay(ZoneOffset.UTC).toInstant()).toSeconds();
+        // Reavaliar pelo menos a cada hora para permitir correção de configuração.
+        // Nunca aumentar um limite, nem anunciar uma reserva ainda não autorizada.
+        return Math.max(1,Math.min(3600,segundos+1));
+    }
+
     /** Sob o lock de turma e na transação que atualiza telemetria. Antes do HTTP. */
     @Transactional(propagation=Propagation.MANDATORY)
     public long reservarNavegacao(Long viagem){
-        var agora=java.sql.Timestamp.from(clock.instant());
+        conferirDirectionsGlobal();
+        var instante=clock.instant();
+        var agora=java.sql.Timestamp.from(instante);
         var valores=jdbc.queryForList("""
-            INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em) VALUES (?,1,?)
-            ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,proxima_consulta_em=EXCLUDED.proxima_consulta_em
-            WHERE n.proxima_consulta_em<=? RETURNING consultas
-            """,Long.class,viagem,java.sql.Timestamp.from(clock.instant().plusSeconds(15)),agora);
-        if(valores.isEmpty())throw new Indisponivel("EmCurso",15);
-        try{reservarDirectionsGlobal();}
+            INSERT INTO mapbox_navegacao AS n(viagem_id,consultas,proxima_consulta_em,tokens,tokens_atualizados_em)
+                VALUES (?,1,?,2,?)
+            ON CONFLICT(viagem_id) DO UPDATE SET consultas=n.consultas+1,
+                proxima_consulta_em=EXCLUDED.proxima_consulta_em,
+                tokens=LEAST(3,(ROUND(n.tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (EXCLUDED.tokens_atualizados_em-COALESCE(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)))))/12)-1,
+                tokens_atualizados_em=GREATEST(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)
+            WHERE LEAST(3,(ROUND(n.tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (EXCLUDED.tokens_atualizados_em-COALESCE(n.tokens_atualizados_em,EXCLUDED.tokens_atualizados_em)))))/12)>=1
+            RETURNING consultas
+            """,Long.class,viagem,java.sql.Timestamp.from(instante.plusSeconds(15)),agora);
+        if(valores.isEmpty()){
+            long espera=jdbc.queryForObject("""
+                SELECT GREATEST(1,CEIL(12-LEAST(36,ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))))::bigint
+                FROM mapbox_navegacao WHERE viagem_id=?
+                """,Long.class,agora,agora,viagem);
+            throw new Indisponivel("EmCurso",espera);
+        }
+        try{reservarDirectionsGlobal(true);}
         catch(Indisponivel e){
-            // Cota global não encerra a capacidade de navegar nesta viagem.
-            // A transação inteira reverte, inclusive a reserva por viagem.
+            // A atualização dos tetos é condicional e atômica; se outra transação ganhou a corrida,
+            // a transação reverte também o token e o contador da viagem.
             if("Orcamento".equals(e.codigo()))throw new Indisponivel("OrcamentoGlobal",60);
             throw e;
         }
         return valores.getFirst();
+    }
+
+    /** Devolve somente crédito do bucket, nunca o contador de chamadas nem as cotas globais. */
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void devolverTokenNavegacao(Long viagem){
+        var agora=java.sql.Timestamp.from(clock.instant());
+        jdbc.update("""
+            UPDATE mapbox_navegacao SET
+                tokens=LEAST(3,(ROUND(tokens*12,6)+GREATEST(0,EXTRACT(EPOCH FROM
+                    (CAST(? AS timestamptz)-COALESCE(tokens_atualizados_em,CAST(? AS timestamptz))))))/12+1),
+                tokens_atualizados_em=GREATEST(tokens_atualizados_em,CAST(? AS timestamptz))
+            WHERE viagem_id=?
+            """,agora,agora,agora,viagem);
     }
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void suspender(String produto,String retryAfter){
@@ -126,7 +187,7 @@ public class OrcamentoMatrizViaria {
 
     private void reservarDirections(String chave, int limiteMensal) {
         if (limiteMensal < 1) throw new IllegalArgumentException("Orçamento Directions inválido.");
-        reservarDirectionsGlobal();
+        reservarDirectionsGlobal(false);
         var mes = java.sql.Date.valueOf(LocalDate.now(clock.withZone(ZoneOffset.UTC)).withDayOfMonth(1));
         var totais = jdbc.queryForList("""
                 INSERT INTO consumo_matriz_viaria AS consumo (mes, modalidade, elementos)

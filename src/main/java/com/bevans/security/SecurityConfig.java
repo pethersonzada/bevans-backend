@@ -82,7 +82,8 @@ public class SecurityConfig {
             org.springframework.core.env.Environment ambiente,
             @org.springframework.beans.factory.annotation.Value("${springdoc.api-docs.enabled:false}")boolean documentacao,
             @org.springframework.beans.factory.annotation.Value("${app.proxy.trusted-ips:}") String trustedProxyIps,
-            org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
+            org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos,
+            org.springframework.beans.factory.ObjectProvider<com.bevans.service.ReservaAtualizacaoService> reservas) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
         http.headers(h -> h.cacheControl(c -> c.disable())
@@ -139,6 +140,8 @@ public class SecurityConfig {
                     .map(String::trim).filter(s -> !s.isBlank())
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()), escopos.getIfAvailable()),
                 FirebaseAuthenticationFilter.class);
+        var reserva=reservas.getIfAvailable();
+        if(reserva!=null)http.addFilterAfter(new ReservaAtualizacaoFilter(reserva),LimiteIdentidadeFilter.class);
         return http.build();
     }
 }

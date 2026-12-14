@@ -26,3 +26,7 @@ O comando administrativo recover exige flags de publicação e retenção false,
 
 ## Gates externos (não executar agora)
 Medir RSS de Java/Postgres/Nginx, MemAvailable, swap-in/out, page cache, CPU por processo, I/O e concorrência HTTPS/Range em 956 MiB RAM e 2 GiB swap, com flags controladas e conta de teste; comprovar reserva física, p95 e limite de tráfego. Validação de filesystem/energia, backup criptografado externo e restauração real só em homologação autorizada. X-Accel-Redirect opcional; arquitetura Spring Boot aprovada.
+
+
+## Confirmação pós-merge
+Backend funcional 1219a32934692b99b292601e69cabb7184a260a5: runs 49409315267 e 49409326465 com testes e OSV candidato aprovados; contratos cross em 49409326583 e GitGuardian aprovados, dois skips de baseline histórica OSV. Frontend integrado 67bf63d9e76ae306b00cfe809f178a206fdd7979: 30/30 checks aprovados, incluindo instalador sintético, Kotlin, reserva e contratos com backend 1219a329. Nenhuma validação física executada.

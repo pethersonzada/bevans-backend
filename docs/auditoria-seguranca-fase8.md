@@ -1,6 +1,6 @@
 # Auditoria de segurança cumulativa — Fase 8
 
-Escopo: código experimental, testes sintéticos, GitHub somente leitura para inventário. Backend funcional integrado em baeba92bd3ae23101292ab07bf5fb3e6c5f10ef7; frontend funcional integrado em 72ac7fb431bbcad3677e856daec437d69889fa21. Candidatos de limpeza #149 e #174 aguardam os próprios checks. Não constitui homologação da VM ou autorização de Fase 9.
+Escopo: código experimental, testes sintéticos e GitHub somente leitura para inventário. Backend funcional integrado em 1219a32934692b99b292601e69cabb7184a260a5; frontend em 67bf63d9e76ae306b00cfe809f178a206fdd7979. #149, #150, #174 e #175 integrados. Não constitui homologação da VM ou autorização de Fase 9.
 
 ## Problemas concretos tratados
 - Prévias Android assinadas em artifact sem criptografia (#173 frontend): upload do binário removido, apenas evidência/hash, par compara metadados. Arquivos antigos não foram apagados. Inspeção real no run 49401410659: 16 APKs com certificado/package previstos, um APK de laboratório de identidade distinta. Ver lista de exclusão proposta em auditoria-recursos-remotos-fase8.md.
@@ -18,9 +18,16 @@ Escopo: código experimental, testes sintéticos, GitHub somente leitura para in
 
 ## Riscos residuais e decisões
 - Alto impacto operacional: estado e permissões reais do filesystem, grupo suplementar, configuração Nginx, isolamento de escritores, orçamento de RAM/transferência, chaves/flags/approval rules do GitHub e restrições das APIs não verificados nesta execução. Não ativar até checagem autorizada. Modelos permanecem desabilitados.
-- Interrupção entre renames e ponteiros: retenção preserva versões posteriores ao current e falha fechada diante de estado inválido; recuperação de certas janelas é manual com validação de assinatura/highwater. Não baixar highwater. Ensaiar recuperação e rollback em filesystem isolado; não declarar restauração real testada.
+- Interrupção entre renames e ponteiros: retenção preserva versões posteriores ao current e falha fechada diante de estado inválido; recuperação de certas janelas é manual com validação de assinatura/highwater. Não baixar highwater. Recuperação e rollback em filesystem isolado aprovados no #150, inclusive restore com highwater externo e falhas de ponteiro; restauração real não testada.
 - Entrega Nginx direta: melhoria opcional após prova de handoff/lock entre processos; não trocar integridade por desempenho. Java com buffer/cache limitado escolhido nesta fase.
 - Recursos remotos históricos: apagar artifacts não revoga cópias baixadas. Exclusão depende de autorização; não alterada visibilidade. Caches/branches/workflows históricos exigem confirmar ancestralidade e referências antes de eliminar.
-- CI final depende dos HEADs pós-limpeza, validações de contrato exatas e análise dos resultados, sem usar checks de código anterior como conclusão.
+- CI funcional final nos HEADs acima aprovado: backend 7 success e 2 skips condicionais de baseline OSV, frontend 30/30 success; documentação posterior não modifica código. Uma execução documental recebeu HTTP 429 do Maven Central antes dos testes; job repetido.
 
 Referências: docs/runbook-atualizacoes.md, docs/distribuicao-privada-atualizacoes.md, docs/auditoria-recursos-remotos-fase8.md e docs/checkpoint-fase8.md. Nenhuma operação na VM, deploy, migrations de produção, alteração de credenciais ou publicação real.
+
+
+## Fechamento de segurança experimental
+- #150: recuperação administrativa explícita sob locks, flags false, assinatura/hash e highwater monotônico; backup/restore isolado e falhas de escrita, corrupção, retenção interrompida, quatro streams, revogação em novas requisições e lock POSIX Java/Python aprovados. Consulte validacao-transporte-recuperacao-fase8.md.
+- #175: remoção comprovada de assets, auditoria de referências e paridade UI sintética. Sem inferir ausência de consumidores externos de endpoints, migrações, schema legado e URLs públicas. Preservação deliberada.
+- Prévia aberta corrigida na integração experimental, não na main preservada. Verificar guards reais e não executar fluxo legado antes de aprovação operacional. Os 17 artifacts antigos permanecem pendentes de autorização de exclusão, com assinatura e hash preservados em evidencias-apks-historicos-fase8.md.
+- Não foram verificados segredos, console Google/Firebase, regras de environment, limites Oracle, capacidade e isolamento físico do filesystem. Nenhum deles é declarado aprovado por teste sintético. Seguir runbook antes de homologação/implantação. X-Accel-Redirect é opcional, não bloqueia esta conclusão técnica.

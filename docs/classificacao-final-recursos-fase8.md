@@ -443,3 +443,7 @@ Recomendação conservadora, condicionada a reconferir HEAD, PRs abertos, refer�
 - 452656958: .github/workflows/web-quality.yml, active, vigente. Preservar registros dos runs.
 
 Não recomendar exclusão de registros de workflow. Os 81 branches com squash/merge confirmado mas commits exclusivos são preservados para rastreabilidade; os 28 com trabalho exclusivo ou abandono não comprovado permanecem preservados. Para branches ancestrais, commits continuam acessíveis pela integração; antes de exclusão, reconfirmar cruzamento de referências, inclusive documentação, e nenhum novo PR. Nenhum recurso foi excluído.
+
+
+## Conferência cruzada após integração
+Workflows principais das mains e integrações finais examinados novamente por nome e SHA dos candidatos ancestrais. Frontend referencia os SHAs 7e01d109061daaa0011084fbda7d88d9325eaf14 e 41b912768b18e9382c829f7397a958a1ee76e5ef; branches feat/fase8-integridade-transferencia e feat/fase8-execucoes-passageiro já estão fora da lista proposta. Não detectados pins cruzados adicionais nos workflows examinados. Backend workflows/resolver não referenciam candidatos frontend por nome/SHA. Não equivale à prova de inexistência de consumidores externos ou futuras referências; a lista conservadora de 42 branches permanece proposta, não autorização. O workflow fase8-recursos-remotos.yml foi integrado pelo #175 e agora é vigente. Não incluir automaticamente branches de validação recém-mescladas na lista.

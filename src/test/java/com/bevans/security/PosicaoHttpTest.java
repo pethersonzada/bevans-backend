@@ -8,8 +8,8 @@ import com.google.firebase.auth.*;
 import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -20,8 +20,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers={PosicaoViagemController.class,PosicaoStreamController.class})
 @Import({SecurityConfig.class,AccessPolicy.class})
 class PosicaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean PosicaoViagemService gps;
-    @MockBean PosicaoStreamService streams;
+    @MockitoBean PosicaoViagemService gps;
+    @MockitoBean PosicaoStreamService streams;
     @Test void semTokenOuTokenEmQueryNaoLeLocalizacao() throws Exception {
         mvc.perform(get("/viagens/1/localizacao")).andExpect(status().isUnauthorized());
         mvc.perform(get("/viagens/1/radar")).andExpect(status().isUnauthorized());

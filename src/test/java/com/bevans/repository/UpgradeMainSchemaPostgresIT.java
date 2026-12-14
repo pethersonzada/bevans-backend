@@ -79,7 +79,7 @@ class UpgradeMainSchemaPostgresIT {
         var factory=new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(ds);factory.setPackagesToScan("com.bevans.model");factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
         factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto","validate",
-                "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
+                "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl"));
         try{factory.afterPropertiesSet();assertNotNull(factory.getObject());}finally{factory.destroy();}
     }
 
@@ -134,7 +134,7 @@ class UpgradeMainSchemaPostgresIT {
             factory.setDataSource(app);factory.setPackagesToScan("com.bevans.model");
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto","validate",
-                    "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
+                    "hibernate.physical_naming_strategy","org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl"));
             try{factory.afterPropertiesSet();assertNotNull(factory.getObject());}finally{factory.destroy();}
         }finally{
             try(var c=admin.getConnection();var s=c.createStatement()){

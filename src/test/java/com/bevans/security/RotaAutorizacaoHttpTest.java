@@ -14,8 +14,8 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseToken;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,13 +33,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RotaAutorizacaoHttpTest {
     @Autowired MockMvc mvc;
 
-    @MockBean PresencaRepository presencas;
-    @MockBean UsuarioRepository usuarios;
-    @MockBean EnderecoRepository enderecos;
-    @MockBean AlunoTurmaRepository vinculos;
-    @MockBean TurmaRepository turmas;
-    @MockBean RotaService rotaService;
-    @MockBean ViagemService viagemService;
+    @MockitoBean PresencaRepository presencas;
+    @MockitoBean UsuarioRepository usuarios;
+    @MockitoBean EnderecoRepository enderecos;
+    @MockitoBean AlunoTurmaRepository vinculos;
+    @MockitoBean TurmaRepository turmas;
+    @MockitoBean RotaService rotaService;
+    @MockitoBean ViagemService viagemService;
 
     private Usuario usuario(long id, String tipo) {
         Usuario u = new Usuario();

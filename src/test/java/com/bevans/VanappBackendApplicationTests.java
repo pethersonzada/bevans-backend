@@ -2,7 +2,7 @@ package com.bevans;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.bevans.config.FirebaseConfig;
 
 @SpringBootTest(properties = {
@@ -17,7 +17,7 @@ import com.bevans.config.FirebaseConfig;
         "spring.sql.init.mode=never"
 })
 class VanappBackendApplicationTests {
-    @MockBean FirebaseConfig firebaseConfig;
+    @MockitoBean FirebaseConfig firebaseConfig;
     @org.springframework.beans.factory.annotation.Autowired
     org.springframework.context.ApplicationContext contexto;
 

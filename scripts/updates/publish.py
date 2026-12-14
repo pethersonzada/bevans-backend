@@ -2,7 +2,7 @@
 """Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
 import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
 from bevans_retention import (CHANNELS, Policy, MARGIN, lock, safe_root, safe_stat, number,
-    capacity_config, prune, prune_locked, totals, audit)
+    capacity_config, prune, prune_locked, totals, audit, INCOMING)
 from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
@@ -80,10 +80,11 @@ def publish_locked(stream,root,quota,reserve,baseline,policy):
     safe_root(root);capacity_config(quota,reserve)
     require(type(baseline) is int and baseline>=0,"baseline invalida")
     used,_=totals(root)
-    require(used<=quota,"cota inicial excedida; executar retencao independente")
+    staging=sum(totals(x)[0] for x in root.iterdir() if INCOMING.fullmatch(x.name))
+    require(used-staging<=quota and staging<=quota,"cota inicial excedida; executar retencao independente")
     # Staging é temporário, limitado à própria cota e à reserva física.
     # Nenhum release é removido antes da validação completa do candidato.
-    budget=min(quota-MARGIN,shutil.disk_usage(root).free-reserve-MARGIN)
+    budget=min(quota-staging-MARGIN,shutil.disk_usage(root).free-reserve-MARGIN)
     require(budget>0,"sem espaco autorizado")
     with tempfile.TemporaryDirectory(prefix=".incoming-",dir=root) as temp:
         folder=Path(temp);seen=set();total=0
@@ -94,7 +95,13 @@ def publish_locked(stream,root,quota,reserve,baseline,policy):
                 require(0<member.size<=LIMITS[name] or name=="release-notes.md" and member.size==0,"tamanho recusado")
                 total+=member.size;require(total<=budget and shutil.disk_usage(root).free>=reserve+member.size+MARGIN,"limite de armazenamento")
                 with tar.extractfile(member) as src,(folder/name).open("xb") as out:
-                    shutil.copyfileobj(src,out,1024*1024);out.flush();os.fsync(out.fileno())
+                    remaining=member.size
+                    while remaining:
+                        block=src.read(min(1024*1024,remaining))
+                        require(block and shutil.disk_usage(root).free>=reserve+len(block)+MARGIN,"reserva fisica insuficiente")
+                        out.write(block);remaining-=len(block)
+                    out.flush();os.fsync(out.fileno())
+                    require(shutil.disk_usage(root).free>=reserve+MARGIN,"reserva fisica insuficiente")
                 require((folder/name).stat().st_size==member.size,"transferencia incompleta")
                 seen.add(name)
         require(seen==set(LIMITS),"bundle incompleto")

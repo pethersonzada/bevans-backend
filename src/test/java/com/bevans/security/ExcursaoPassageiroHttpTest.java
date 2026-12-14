@@ -344,4 +344,69 @@ class ExcursaoPassageiroHttpTest {
         }
     }
 
+
+    static final java.util.Set<String> COBERTURA = java.util.Set.of(
+        "GET /operacoes/EXCURSAO/{id}/progresso", "PUT /operacoes/EXCURSAO/{id}/paradas/conclusao",
+        "GET /operacoes/EXCURSAO/{id}/minha", "GET /operacoes/EXCURSAO/{id}/minha/historico",
+        "PUT /operacoes/EXCURSAO/{id}/minha/estado");
+    @Autowired com.bevans.service.InscricaoExcursaoService servicoInscricao;
+    @Autowired com.bevans.service.ExecucaoExcursaoService execucoes;
+
+    @Test void matrizProgressaoOficialEPassageiroVinculado() throws Exception {
+        String motorista=criarUsuario("MOTORISTA"), passageiro=criarUsuario("PASSAGEIRO"),
+            estranho=criarUsuario("PASSAGEIRO"), outroMotorista=criarUsuario("MOTORISTA");
+        var e=excursoes.criar(motorista,new ExcursaoRequest("Sintetica","Destino",-8.3,-35.3,
+            "Origem",-8.0,-35.0,Instant.now().plusSeconds(86400),null,4,null));
+        e=excursoes.publicar(e.id(),motorista,e.versao());
+        var convite=convites.emitir(e.id(),motorista,Instant.now().plusSeconds(3600));
+        var token=servicoInscricao.emitirCredencial(convite.token()).token();
+        var i=servicoInscricao.solicitar(convite.token(),token,new InscricaoExcursaoRequest(
+            "Sintetico","sintetico@test.invalid",null,"Pin",-8.12,-35.12,true,true));
+        passageiroService.vincular(passageiro,token);
+        servicoInscricao.confirmar(e.id(),i.id(),motorista);
+        var x=execucoes.iniciar(e.id(),motorista,"IDA",false);
+        String p="/operacoes/EXCURSAO/"+x.id();
+        for(String endpoint:java.util.List.of("/progresso","/minha","/minha/historico"))
+            mvc.perform(get(p+endpoint)).andExpect(status().isUnauthorized());
+        for(String endpoint:java.util.List.of("/paradas/conclusao","/minha/estado"))
+            mvc.perform(put(p+endpoint).contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
+        autenticar("outro",outroMotorista,()->{
+            mvc.perform(get(p+"/progresso").header("Authorization","Bearer outro")).andExpect(status().isForbidden());
+            mvc.perform(put(p+"/paradas/conclusao").header("Authorization","Bearer outro").contentType("application/json")
+                .content("{\"revisao\":0,\"indice\":1}")).andExpect(status().isForbidden());
+        });
+        autenticar("estranho",estranho,()->{
+            for(String endpoint:java.util.List.of("/minha","/minha/historico"))
+                mvc.perform(get(p+endpoint).header("Authorization","Bearer estranho")).andExpect(status().isNotFound());
+            mvc.perform(put(p+"/minha/estado").header("Authorization","Bearer estranho").contentType("application/json")
+                .content("{\"estado\":\"EMBARCADO\",\"versao\":0}")).andExpect(status().isNotFound());
+        });
+        autenticar("dono",motorista,()->{
+            var r=json.readTree(mvc.perform(get(p+"/progresso").header("Authorization","Bearer dono"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            long revisao=r.get("revisao").asLong();
+            assertEquals(1,r.get("indicesPendentes").get(0).asInt());
+            mvc.perform(put(p+"/paradas/conclusao").header("Authorization","Bearer dono").contentType("application/json")
+                .content("{\"revisao\":"+revisao+",\"indice\":1}")).andExpect(status().isConflict());
+        });
+        autenticar("passageiro",passageiro,()->{
+            var r=json.readTree(mvc.perform(get(p+"/minha").header("Authorization","Bearer passageiro"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            mvc.perform(get(p+"/minha/historico").header("Authorization","Bearer passageiro")).andExpect(status().isOk());
+            mvc.perform(put(p+"/minha/estado").header("Authorization","Bearer passageiro").contentType("application/json")
+                .content("{\"estado\":\"EMBARCADO\",\"versao\":"+r.get("versao").asLong()+"}")).andExpect(status().isOk());
+        });
+        autenticar("dono",motorista,()->{
+            var r=json.readTree(mvc.perform(get(p+"/progresso").header("Authorization","Bearer dono"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            long revisao=r.get("revisao").asLong();
+            mvc.perform(put(p+"/paradas/conclusao").header("Authorization","Bearer dono").contentType("application/json")
+                .content("{\"revisao\":"+revisao+",\"indice\":1}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.indicesPendentes[0]").value(2));
+            mvc.perform(put(p+"/paradas/conclusao").header("Authorization","Bearer dono").contentType("application/json")
+                .content("{\"revisao\":"+revisao+",\"indice\":1}")).andExpect(status().isConflict());
+            mvc.perform(get(p+"/progresso").header("Authorization","Bearer dono")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.indicesPendentes[0]").value(2));
+        });
+    }
 }

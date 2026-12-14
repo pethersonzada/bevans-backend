@@ -2,7 +2,7 @@ name: Backend Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, integracao/fase8-backend]
   pull_request:
   workflow_dispatch:
 
@@ -59,6 +59,9 @@ jobs:
         env:
           HIBERNATE_DDL_AUTO: validate
         run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT,ReservaAtualizacaoPostgresIT test
+
+      - name: Perfil sintético de transporte com heap limitado
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Dtest=IntegridadeApkTest,DistribuicaoAtualizacaoServiceTest -DargLine=-Xmx96m test
 
       - name: Executar testes
         run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress clean verify

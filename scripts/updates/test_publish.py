@@ -1,7 +1,7 @@
 import io, json, pathlib, subprocess, tarfile, tempfile, unittest, hashlib, base64
-from publish import publish, rollback, CERT
+from publish import publish, rollback, recover, verify, atomic_text, CERT
 from bevans_retention import Policy, prune, totals, MARGIN
-import os, time
+import os, time, shutil
 from unittest.mock import patch
 class Publication(unittest.TestCase):
     def setUp(self):
@@ -73,6 +73,72 @@ class Publication(unittest.TestCase):
             with self.assertRaises(OSError):publish(self.bundle(12),self.root,1000000,0,10)
         self.assertEqual("11",(self.root/"stable/current").read_text().strip())
         self.assertEqual([stale],list(self.root.glob(".incoming-*")))
+    def test_upload_interrompido_nao_ativa(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        data=self.bundle(12).getvalue()
+        with self.assertRaises((ValueError,tarfile.TarError)):
+            publish(io.BytesIO(data[:530]),self.root,1000000,0,10)
+        self.assertEqual("11",(self.root/"stable/current").read_text().strip())
+        self.assertFalse((self.root/"stable/12").exists())
+        self.assertFalse(list(self.root.glob(".incoming-*")))
+    def test_primeira_ativacao_interrompida_reconciliacao_explicita(self):
+        def falhar(path,value):
+            if path.name=="highwater":raise OSError("interrupcao apos rename")
+            atomic_text(path,value)
+        with patch("publish.atomic_text",side_effect=falhar):
+            with self.assertRaises(OSError):publish(self.bundle(11),self.root,1000000,0,10)
+        self.assertTrue((self.root/"stable/11").is_dir())
+        self.assertFalse((self.root/"stable/current").exists())
+        with self.assertRaises(ValueError):prune(self.root,1000000,0,Policy())
+        self.assertEqual(("stable",11),recover(self.root,"stable",11,None,11))
+        self.assertEqual("11",(self.root/"highwater").read_text().strip())
+        publish(self.bundle(12),self.root,1000000,0,10)
+    def test_interrupcao_entre_ponteiros_e_rollback(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        publish(self.bundle(12),self.root,1000000,0,10)
+        def falhar(path,value):
+            if path.name=="current":raise OSError("interrupcao antes de current")
+            atomic_text(path,value)
+        with patch("publish.atomic_text",side_effect=falhar):
+            with self.assertRaises(OSError):publish(self.bundle(13),self.root,1000000,0,10)
+        self.assertEqual("12",(self.root/"stable/current").read_text().strip())
+        self.assertEqual("13",(self.root/"highwater").read_text().strip())
+        self.assertTrue((self.root/"stable/13").is_dir())
+        recover(self.root,"stable",12,11,13)
+        with self.assertRaises(ValueError):publish(self.bundle(13),self.root,1000000,0,10)
+        recover(self.root,"stable",13,12,13)
+        with patch("publish.atomic_text",side_effect=falhar):
+            with self.assertRaises(OSError):rollback(self.root,"stable")
+        recover(self.root,"stable",12,13,13)
+        self.assertEqual("13",(self.root/"highwater").read_text().strip())
+        self.assertEqual("12",(self.root/"stable/current").read_text().strip())
+    def test_backup_restore_isolado_preserva_highwater_e_rejeita_corrupcao(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        publish(self.bundle(12),self.root,1000000,0,10)
+        with tempfile.TemporaryDirectory() as tmp:
+            backup=pathlib.Path(tmp)/"restore"
+            shutil.copytree(self.root,backup,ignore=shutil.ignore_patterns("key.pem"))
+            self.assertEqual(("stable",12),verify(backup/"stable/12",backup))
+            self.assertEqual(("stable",11),verify(backup/"stable/11",backup))
+            self.assertEqual(("stable",11),recover(backup,"stable",11,12,15))
+            self.assertEqual("15",(backup/"highwater").read_text().strip())
+            with self.assertRaises(ValueError):publish(self.bundle(14),backup,1000000,0,10)
+            apk=backup/"stable/12/bevans-arm64.apk";apk.write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):recover(backup,"stable",12,11,15)
+            self.assertEqual("11",(backup/"stable/current").read_text().strip())
+            manifest=backup/"stable/11/update-manifest.json";manifest.write_bytes(b"{}")
+            with self.assertRaises((ValueError,subprocess.CalledProcessError)):recover(backup,"stable",11,None,15)
+            self.assertEqual("15",(backup/"highwater").read_text().strip())
+    def test_interrupcao_retencao_apos_rename(self):
+        for version in (11,12,13,14):publish(self.bundle(version),self.root,1000000,0,10)
+        old=self.root/"stable/11";age=time.time()-40*86400;os.utime(old,(age,age))
+        with patch("bevans_retention.shutil.rmtree",side_effect=OSError("interrupcao")):
+            with self.assertRaises(OSError):prune(self.root,1000000,0,Policy())
+        self.assertFalse(old.exists());self.assertTrue(list(self.root.glob(".trash-*")))
+        self.assertEqual("14",(self.root/"stable/current").read_text().strip())
+        self.assertTrue(prune(self.root,1000000,0,Policy()))
+        self.assertFalse(list(self.root.glob(".trash-*")))
+        self.assertTrue((self.root/"stable/13").is_dir() and (self.root/"stable/14").is_dir())
     def test_quota(self):
         with self.assertRaises(ValueError):publish(self.bundle(11),self.root,1,0,10)
         self.assertFalse((self.root/"stable/current").exists())

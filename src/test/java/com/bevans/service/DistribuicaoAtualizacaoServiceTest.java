@@ -83,6 +83,38 @@ class DistribuicaoAtualizacaoServiceTest {
         Files.delete(root.resolve("read.lock"));
         status(503,()->service.autorizar("a","stable",42,"arm64"));
     }
+    @Test void quatroStreamsLimiteRevogacaoETravaPython()throws Exception{
+        for(String uid:List.of("c","d","e","f"))when(users.findByFirebaseUid(uid)).thenReturn(Optional.of(new Usuario()));
+        Files.writeString(root.resolve("grants.txt"),"stable a\nstable c\nstable d\nstable e\nstable f\n");
+        var entered=new java.util.concurrent.CountDownLatch(4);
+        var finish=new java.util.concurrent.CountDownLatch(1);
+        var executor=java.util.concurrent.Executors.newFixedThreadPool(4);
+        var tasks=new ArrayList<java.util.concurrent.Future<?>>();
+        try{
+            for(String uid:List.of("a","c","d","e"))tasks.add(executor.submit(()->{
+                var r=new MockHttpServletResponse(){
+                    @Override public jakarta.servlet.ServletOutputStream getOutputStream(){
+                        entered.countDown();
+                        try{if(!finish.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("timeout");}
+                        catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IllegalStateException(ex);}
+                        return super.getOutputStream();
+                    }
+                };
+                service.baixar(uid,"stable",42,"arm64",null,r);assertArrayEquals(apk,r.getContentAsByteArray());return null;
+            }));
+            assertTrue(entered.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            status(429,()->service.baixar("a","stable",42,"arm64",null,new MockHttpServletResponse()));
+            status(429,()->service.baixar("f","stable",42,"arm64",null,new MockHttpServletResponse()));
+            var process=new ProcessBuilder("python3","-c","import fcntl,sys; f=open(sys.argv[1],'r+'); fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",root.resolve("read.lock").toString()).redirectErrorStream(true).start();
+            assertTrue(process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS));assertNotEquals(0,process.exitValue());
+            Files.writeString(root.resolve("grants.txt"),"stable c\nstable d\nstable e\nstable f\n");
+            status(403,()->service.baixar("a","stable",42,"arm64","bytes=1-",new MockHttpServletResponse()));
+        }finally{finish.countDown();executor.shutdown();}
+        for(var task:tasks)task.get(10,java.util.concurrent.TimeUnit.SECONDS);
+        var process=new ProcessBuilder("python3","-c","import fcntl,sys; f=open(sys.argv[1],'r+'); fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",root.resolve("read.lock").toString()).start();
+        assertTrue(process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS));assertEquals(0,process.exitValue());
+        var r=new MockHttpServletResponse();service.baixar("f","stable",42,"arm64","bytes=2-",r);assertArrayEquals(new byte[]{3,4,5},r.getContentAsByteArray());
+    }
     @Test void arquivoAusenteOuLinkNaoDisponibilizaRelease()throws Exception{
         Path file=root.resolve("stable/42/bevans-arm64.apk");Files.delete(file);
         status(503,()->service.versao("a","stable"));

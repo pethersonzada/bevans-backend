@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 /** Autoriza somente snapshot imutável da execução e posição publicada pelo organizador. */
 @Service
 public class ExcursaoDirectionsService {
+    private final OperacaoService operacoes;
     private final ExcursaoService administracao;
     private final ExcursaoRepository excursoes;
     private final ExecucaoExcursaoRepository execucoes;
@@ -25,10 +26,10 @@ public class ExcursaoDirectionsService {
     private final boolean habilitado;
     private final ObjectMapper json=new ObjectMapper();
 
-    public ExcursaoDirectionsService(ExcursaoService administracao,ExcursaoRepository excursoes,
+    public ExcursaoDirectionsService(OperacaoService operacoes,ExcursaoService administracao,ExcursaoRepository excursoes,
         ExecucaoExcursaoRepository execucoes,PosicaoExcursaoService gps,OrcamentoMatrizViaria orcamento,
         EntityManager em,@Value("${APP_MAPBOX_EXCURSION_NAVIGATION_GATEWAY_ENABLED:false}") boolean habilitado){
-        this.administracao=administracao;this.excursoes=excursoes;this.execucoes=execucoes;this.gps=gps;
+        this.operacoes=operacoes;this.administracao=administracao;this.excursoes=excursoes;this.execucoes=execucoes;this.gps=gps;
         this.orcamento=orcamento;this.em=em;this.habilitado=habilitado;
     }
     private ResponseStatusException ausente(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Execução indisponível.");}
@@ -40,14 +41,18 @@ public class ExcursaoDirectionsService {
         administracao.consultar(excursao,uid);
         var x=execucoes.findById(id).filter(v->v.getExcursao().getId().equals(excursao)).orElseThrow(this::ausente);
         em.refresh(x);
-        if(x.getEstado()!=EstadoExecucaoExcursao.EM_ANDAMENTO||e.getEstado()!=EstadoExcursao.PUBLICADA||x.getVersao()!=revisao||x.getSnapshotVersao()!=1)throw conflito();
+        if(x.getEstado()!=EstadoExecucaoExcursao.EM_ANDAMENTO||e.getEstado()!=EstadoExcursao.PUBLICADA||x.getSnapshotVersao()!=1)throw conflito();
+        var progresso=operacoes.progressoExcursao(id,uid);
+        if(!Objects.equals(progresso.excursaoId(),excursao)||progresso.revisao()!=revisao)throw conflito();
         return x;
     }
     private Optional<OperacaoService.PreparacaoMapbox> prepararAutorizada(ExecucaoExcursao x,String uid,int inicio,int fim){
+        var progresso=operacoes.progressoExcursao(x.getId(),uid);
+        if(!OperacaoService.janelaExcursaoValida(progresso.indicesPendentes(),inicio,fim))throw conflito();
         List<PontoRoteiroExcursaoDTO> pontos;
         try{pontos=json.readValue(x.getRoteiroJson(),new TypeReference<List<PontoRoteiroExcursaoDTO>>(){});}
         catch(Exception ex){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Snapshot indisponível.");}
-        if(pontos==null||inicio<1||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
+        if(pontos==null||inicio<0||fim<inicio||fim>=pontos.size()||fim-inicio>=24)
             throw new OrcamentoMatrizViaria.Indisponivel("TrechoLocal",15);
         var fix=gps.consultar(x.getId(),uid);
         if(!"ATUALIZADA".equals(fix.estado())||fix.latitude()==null||fix.longitude()==null||fix.precisao()==null||

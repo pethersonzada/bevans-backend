@@ -367,15 +367,16 @@ class ExcursaoPassageiroHttpTest {
         var x=execucoes.iniciar(e.id(),motorista,"IDA",false);
         String p="/operacoes/EXCURSAO/"+x.id();
         String lista="/operacoes/EXCURSAO/inscricao/"+i.id()+"/minhas";
+        var fixture=new java.util.LinkedHashMap<String,Object>();fixture.put("inscricaoId",i.id());fixture.put("execucaoId",x.id());
         mvc.perform(get(lista)).andExpect(status().isUnauthorized());
         autenticar("estranho-lista",estranho,()->mvc.perform(get(lista).header("Authorization","Bearer estranho-lista"))
             .andExpect(status().isNotFound()));
         autenticar("dono-lista",motorista,()->mvc.perform(get(lista).header("Authorization","Bearer dono-lista"))
             .andExpect(status().isNotFound()));
-        autenticar("passageiro-lista",passageiro,()->mvc.perform(get(lista).header("Authorization","Bearer passageiro-lista"))
+        autenticar("passageiro-lista",passageiro,()->fixture.put("lista",json.readTree(mvc.perform(get(lista).header("Authorization","Bearer passageiro-lista"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
             .andExpect(jsonPath("$[0].execucaoId").value(x.id())).andExpect(jsonPath("$[0].sentido").value("IDA"))
-            .andExpect(jsonPath("$[0].estado").value("EM_ANDAMENTO")));
+            .andExpect(jsonPath("$[0].estado").value("EM_ANDAMENTO")).andReturn().getResponse().getContentAsString())));
         for(String endpoint:java.util.List.of("/progresso","/minha","/minha/historico"))
             mvc.perform(get(p+endpoint)).andExpect(status().isUnauthorized());
         for(String endpoint:java.util.List.of("/paradas/conclusao","/minha/estado"))
@@ -402,9 +403,14 @@ class ExcursaoPassageiroHttpTest {
         autenticar("passageiro",passageiro,()->{
             var r=json.readTree(mvc.perform(get(p+"/minha").header("Authorization","Bearer passageiro"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            fixture.put("registro",r);
             mvc.perform(get(p+"/minha/historico").header("Authorization","Bearer passageiro")).andExpect(status().isOk());
+            var embarque=json.readTree(mvc.perform(put(p+"/minha/estado").header("Authorization","Bearer passageiro").contentType("application/json")
+                .content("{\"estado\":\"EMBARCADO\",\"versao\":"+r.get("versao").asLong()+"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("EMBARCADO")).andReturn().getResponse().getContentAsString());
+            fixture.put("embarque",embarque);
             mvc.perform(put(p+"/minha/estado").header("Authorization","Bearer passageiro").contentType("application/json")
-                .content("{\"estado\":\"EMBARCADO\",\"versao\":"+r.get("versao").asLong()+"}")).andExpect(status().isOk());
+                .content("{\"estado\":\"NAO_EMBARCOU\",\"versao\":"+r.get("versao").asLong()+"}")).andExpect(status().isConflict());
         });
         autenticar("dono",motorista,()->{
             var r=json.readTree(mvc.perform(get(p+"/progresso").header("Authorization","Bearer dono"))
@@ -418,5 +424,18 @@ class ExcursaoPassageiroHttpTest {
             mvc.perform(get(p+"/progresso").header("Authorization","Bearer dono")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.indicesPendentes[0]").value(2));
         });
+        autenticar("passageiro",passageiro,()->{
+            var embarque=(com.fasterxml.jackson.databind.JsonNode)fixture.get("embarque");
+            var desembarque=json.readTree(mvc.perform(put(p+"/minha/estado").header("Authorization","Bearer passageiro").contentType("application/json")
+                .content("{\"estado\":\"DESEMBARCADO\",\"versao\":"+embarque.get("versao").asLong()+"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESEMBARCADO")).andReturn().getResponse().getContentAsString());
+            fixture.put("desembarque",desembarque);
+            fixture.put("historico",json.readTree(mvc.perform(get(p+"/minha/historico").header("Authorization","Bearer passageiro"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()));
+        });
+        // Só em CI de contrato; todos os dados desta execução são sintéticos.
+        // Não exportar tokens, grants, UID Firebase ou credenciais.
+        String destino=System.getenv("BEVANS_PASSAGEIRO_FIXTURE");
+        if(destino!=null&&!destino.isBlank())json.writeValue(java.nio.file.Path.of(destino).toFile(),fixture);
     }
 }

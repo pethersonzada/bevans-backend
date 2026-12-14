@@ -1,7 +1,6 @@
 package com.bevans.service;
 
 import com.bevans.dto.PontoColetaPrivadaDTO;
-import com.bevans.dto.PosicaoRequest;
 import com.bevans.model.PosicaoViagem;
 import com.bevans.model.TelemetriaViagem;
 import com.bevans.model.Viagem;

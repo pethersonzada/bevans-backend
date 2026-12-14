@@ -16,6 +16,7 @@ import com.bevans.repository.ViagemRepository;
 
 @Service
 public class ViagemService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private ReservaAtualizacaoService reservasAtualizacao;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private java.time.Clock clock=java.time.Clock.system(java.time.ZoneId.of("America/Recife"));
 
@@ -85,6 +86,7 @@ public class ViagemService {
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Turma não encontrada no sistema."));
 
         if (turma.isExcluido()) throw new RecursoNaoEncontradoException("Turma não encontrada no sistema.");
+        if(reservasAtualizacao!=null)reservasAtualizacao.conferirInicio(turma.getMotorista().getId());
         Optional<Viagem> viagemAtiva = viagemRepository.findFirstByTurmaIdAndStatus(turmaId, "EM_ANDAMENTO");
 
         if (viagemAtiva.isPresent()) {

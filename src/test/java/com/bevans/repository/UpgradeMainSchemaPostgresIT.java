@@ -64,6 +64,12 @@ class UpgradeMainSchemaPostgresIT {
                 s.executeUpdate(execucao.formatted("IDA"));assertEquals("23505",assertThrows(SQLException.class,()->s.executeUpdate(execucao.formatted("VOLTA"))).getSQLState());
                 s.executeUpdate("update execucoes_excursao set estado='FINALIZADA' where excursao_id=99");assertEquals(1,s.executeUpdate(execucao.formatted("VOLTA")));
                 assertEquals("23505",assertThrows(SQLException.class,()->s.executeUpdate(execucao.formatted("IDA"))).getSQLState());
+                // A identidade numérica igual à de uma viagem não compartilha tabela, lease ou recibo.
+                s.executeUpdate("update execucoes_excursao set id=20 where excursao_id=99 and sentido='IDA'");
+                s.executeUpdate("insert into mapbox_excursao_navegacao(execucao_id,consultas,proxima_consulta_em) values(20,1,CURRENT_TIMESTAMP)");
+                assertEquals("23503",assertThrows(SQLException.class,()->s.executeUpdate("insert into mapbox_excursao_navegacao(execucao_id,consultas,proxima_consulta_em) values(999999,1,CURRENT_TIMESTAMP)")).getSQLState());
+                try(var rs=s.executeQuery("select consultas from mapbox_excursao_navegacao where execucao_id=20")){assertTrue(rs.next());assertEquals(1,rs.getInt(1));}
+
             }
             // A reaplicação da migração de índices não altera os dados nem duplica índices.
             ScriptUtils.executeSqlScript(c,new FileSystemResource("docs/migrations/025-limpeza-notificacoes.sql"));

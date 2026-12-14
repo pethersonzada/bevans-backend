@@ -712,7 +712,7 @@ public class OperacaoService {
     }
     static boolean janelaExcursaoValida(List<Integer> pendentes,int inicio,int fim){
         return pendentes!=null&&!pendentes.isEmpty()&&inicio>=0&&fim>=inicio&&fim-inicio<24
-            &&pendentes.getFirst()==inicio&&fim<=pendentes.getLast()
+            &&pendentes.getFirst()==inicio&&fim<=pendentes.getLast()&&fim-inicio+1<=pendentes.size()
             &&pendentes.subList(0,fim-inicio+1).equals(java.util.stream.IntStream.rangeClosed(inicio,fim).boxed().toList());
     }
     private void invalidarConclusoesExcursao(OperacaoViagem o){

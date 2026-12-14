@@ -347,7 +347,7 @@ class ExcursaoPassageiroHttpTest {
 
     static final java.util.Set<String> COBERTURA = java.util.Set.of(
         "GET /operacoes/EXCURSAO/{id}/progresso", "PUT /operacoes/EXCURSAO/{id}/paradas/conclusao",
-        "GET /operacoes/EXCURSAO/{id}/minha", "GET /operacoes/EXCURSAO/{id}/minha/historico",
+        "GET /operacoes/EXCURSAO/inscricao/{id}/minhas", "GET /operacoes/EXCURSAO/{id}/minha", "GET /operacoes/EXCURSAO/{id}/minha/historico",
         "PUT /operacoes/EXCURSAO/{id}/minha/estado");
     @Autowired com.bevans.service.InscricaoExcursaoService servicoInscricao;
     @Autowired com.bevans.service.ExecucaoExcursaoService execucoes;
@@ -366,6 +366,16 @@ class ExcursaoPassageiroHttpTest {
         servicoInscricao.confirmar(e.id(),i.id(),motorista);
         var x=execucoes.iniciar(e.id(),motorista,"IDA",false);
         String p="/operacoes/EXCURSAO/"+x.id();
+        String lista="/operacoes/EXCURSAO/inscricao/"+i.id()+"/minhas";
+        mvc.perform(get(lista)).andExpect(status().isUnauthorized());
+        autenticar("estranho-lista",estranho,()->mvc.perform(get(lista).header("Authorization","Bearer estranho-lista"))
+            .andExpect(status().isNotFound()));
+        autenticar("dono-lista",motorista,()->mvc.perform(get(lista).header("Authorization","Bearer dono-lista"))
+            .andExpect(status().isNotFound()));
+        autenticar("passageiro-lista",passageiro,()->mvc.perform(get(lista).header("Authorization","Bearer passageiro-lista"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].execucaoId").value(x.id())).andExpect(jsonPath("$[0].sentido").value("IDA"))
+            .andExpect(jsonPath("$[0].estado").value("EM_ANDAMENTO")));
         for(String endpoint:java.util.List.of("/progresso","/minha","/minha/historico"))
             mvc.perform(get(p+endpoint)).andExpect(status().isUnauthorized());
         for(String endpoint:java.util.List.of("/paradas/conclusao","/minha/estado"))

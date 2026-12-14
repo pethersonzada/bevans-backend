@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
       - 'scripts/ci/resolve-frontend.sh'
-      - 'scripts/ci/resolve-frontend.test.cjs'
+      - 'scripts/ci/test-resolve-frontend.sh'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
     inputs:
@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: '22'
       - name: Testar resolvedor com fixtures locais
-        run: node --test scripts/ci/resolve-frontend.test.cjs
+        run: bash scripts/ci/test-resolve-frontend.sh
       - name: Identificar diretório e verificar revisão
         id: layout
         env:

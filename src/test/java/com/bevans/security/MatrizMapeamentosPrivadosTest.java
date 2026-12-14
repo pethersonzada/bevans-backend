@@ -28,6 +28,7 @@ class MatrizMapeamentosPrivadosTest {
         var cobertura = Arrays.stream(MatrizPermissoesPrivadas.Acao.values())
                 .map(acao -> chave(acao.metodo, acao.rota))
                 .collect(Collectors.toSet());
+        cobertura.addAll(ExcursaoPassageiroHttpTest.COBERTURA);
         var faltantes = new TreeSet<String>();
         for (var controller : CONTROLLERS) {
             var prefixos = caminhos(AnnotatedElementUtils.findMergedAnnotation(controller, RequestMapping.class));

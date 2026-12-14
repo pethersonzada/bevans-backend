@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
+import base64, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+from pathlib import Path
+
+ROOT=Path("/var/lib/bevans/updates")
+CONFIG=Path("/etc/bevans/update-publish.json")
+CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8"
+CHANNELS=("stable","experimental")
+LIMITS={"update-manifest.json":65536,"update-manifest.json.sig":8192,
+        "bevans-arm64.apk":2147483647,"bevans-universal.apk":2147483647,
+        "checksums.sha256":4096,"release-notes.md":65536}
+
+def require(ok, message):
+    if not ok: raise ValueError(message)
+
+def fsync_dir(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+def atomic_text(path,value):
+    fd,tmp=tempfile.mkstemp(prefix=".pointer-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w") as f:
+            os.fchmod(f.fileno(),0o640); os.fchown(f.fileno(),-1,path.parent.stat().st_gid)
+            f.write(str(value)+"\n"); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path); fsync_dir(path.parent)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def number(path, default=None):
+    if not path.exists(): return default
+    require(path.is_file() and not path.is_symlink(),"ponteiro invalido")
+    val=path.read_text().strip()
+    require(re.fullmatch(r"[1-9][0-9]{0,9}",val) is not None,"ponteiro invalido")
+    return int(val)
+
+def digest(path):
+    with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest() if hasattr(hashlib,"file_digest") else hash_stream(f)
+
+def hash_stream(f):
+    h=hashlib.sha256()
+    for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
+    return h.hexdigest()
+
+def verify(folder,root):
+    raw=(folder/"update-manifest.json").read_bytes()
+    signature=base64.b64decode((folder/"update-manifest.json.sig").read_text().strip(),validate=True)
+    with tempfile.NamedTemporaryFile() as sig:
+        sig.write(signature);sig.flush()
+        subprocess.run(["openssl","dgst","-sha256","-verify",str(root/"manifest-public.pem"),
+                        "-signature",sig.name,str(folder/"update-manifest.json")],check=True,stdout=subprocess.DEVNULL)
+    m=json.loads(raw);c=m["channel"];v=m["versionCode"]
+    require(m["schema"]==2 and c in CHANNELS and type(v) is int and 0<v<=2147483647
+        and m["packageName"]=="com.bevans.app" and m["certificateSha256"]==CERT,"identidade invalida")
+    require(len(m["artifacts"])==2 and {a["variant"] for a in m["artifacts"]}=={"arm64","universal"},"variantes invalidas")
+    checks={}
+    for a in m["artifacts"]:
+        variant=a["variant"];name="bevans-"+variant+".apk";p=folder/name
+        require(p.is_file() and not p.is_symlink(),"arquivo invalido")
+        require(a["url"]==f"/atualizacoes/distribuicao/{c}/{v}/{variant}/apk","rota invalida")
+        abis=["arm64-v8a"] if variant=="arm64" else ["arm64-v8a","armeabi-v7a","x86","x86_64"]
+        require(sorted(a["abis"])==sorted(abis),"ABI invalida")
+        require(type(a["bytes"]) is int and 0<a["bytes"]==p.stat().st_size<=LIMITS[name],"tamanho invalido")
+        sha=digest(p);require(sha==a["sha256"],"checksum invalido");checks[name]=sha
+    require((folder/"release-notes.md").is_file(),"notas ausentes")
+    lines=(folder/"checksums.sha256").read_text().splitlines()
+    require(len(lines)==2 and set(lines)=={f"{sha}  {name}" for name,sha in checks.items()},"checksums invalidos")
+    return c,v
+
+def publish(stream,root,quota,reserve,baseline):
+    require(root.is_dir() and not root.is_symlink(),"root invalido")
+    require(type(baseline) is int and baseline>=0,"baseline invalida")
+    used=sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+    budget=min(quota-used,shutil.disk_usage(root).free-reserve)
+    require(budget>0,"sem espaco autorizado")
+    with tempfile.TemporaryDirectory(prefix=".incoming-",dir=root) as temp:
+        folder=Path(temp);seen=set();total=0
+        with tarfile.open(fileobj=stream,mode="r|") as tar:
+            for member in tar:
+                name=member.name
+                require(name in LIMITS and name not in seen and member.isfile() and not member.issparse(),"entrada recusada")
+                require(0<member.size<=LIMITS[name] or name=="release-notes.md" and member.size==0,"tamanho recusado")
+                total+=member.size;require(total<=budget,"limite de armazenamento")
+                with tar.extractfile(member) as src,(folder/name).open("xb") as out:
+                    shutil.copyfileobj(src,out,1024*1024);out.flush();os.fsync(out.fileno())
+                require((folder/name).stat().st_size==member.size,"transferencia incompleta")
+                seen.add(name)
+        require(seen==set(LIMITS),"bundle incompleto")
+        c,v=verify(folder,root)
+        versions=[int(p.name) for channel in CHANNELS for p in (root/channel).iterdir() if p.is_dir() and p.name.isdecimal()]
+        require(v>max([baseline,number(root/"highwater",0)]+versions),"versionCode nao monotono")
+        dest=root/c/str(v);require(not dest.exists(),"versao ja existe")
+        current=number(root/c/"current");gid=root.stat().st_gid
+        for p in folder.iterdir():os.chown(p,-1,gid);p.chmod(0o640)
+        os.chown(folder,-1,gid);folder.chmod(0o750);fsync_dir(folder)
+        os.rename(folder,dest);fsync_dir(dest.parent)
+        atomic_text(root/"highwater",v)
+        if current is not None:atomic_text(root/c/"previous",current)
+        atomic_text(root/c/"current",v)
+        return c,v
+
+def rollback(root,channel):
+    require(channel in CHANNELS,"canal invalido")
+    p=root/channel;current=number(p/"current");previous=number(p/"previous")
+    require(current is not None and previous is not None and previous!=current,"sem versao anterior")
+    require(verify(p/str(previous),root)==(channel,previous),"release anterior invalida")
+    atomic_text(p/"previous",current);atomic_text(p/"current",previous)
+    return channel,previous
+
+def main():
+    require(os.geteuid()==0,"requer executor restrito root")
+    require(not ROOT.is_symlink() and ROOT.resolve()==ROOT,"root invalido")
+    with (ROOT/".publish.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        cfg=json.loads(CONFIG.read_text())
+        if len(sys.argv)==3 and sys.argv[1]=="--rollback":
+            result=rollback(ROOT,sys.argv[2])
+        else:
+            require(len(sys.argv)==1,"argumentos recusados")
+            require(cfg.get("enabled") is True,"publicacao desabilitada")
+            result=publish(sys.stdin.buffer,ROOT,int(cfg["quotaBytes"]),int(cfg["reserveBytes"]),cfg["baselineVersionCode"])
+        print("OK",*result)
+if __name__=="__main__":
+    try: main()
+    except Exception: print("Publicacao recusada; consulte o administrador.",file=sys.stderr);sys.exit(1)

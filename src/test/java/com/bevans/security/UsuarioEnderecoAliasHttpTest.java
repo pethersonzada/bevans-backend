@@ -2,8 +2,8 @@ package com.bevans.security;
 import com.bevans.controller.UsuarioController;
 import com.bevans.service.UsuarioService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import java.util.Optional;
 import static org.mockito.Mockito.*;
@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(UsuarioController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class UsuarioEnderecoAliasHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean UsuarioService service;
+    @MockitoBean UsuarioService service;
     @Test void aliasLegadoNaoSalvaCoordenadasInvalidasOuIncompletas()throws Exception{
         var p=usuario(1,"PASSAGEIRO");identidade("proprio",p);when(usuarios.findById(1L)).thenReturn(Optional.of(p));
         try(var scope=firebase("valido","proprio")){

@@ -6,6 +6,8 @@ runtime=$1; sshkey=$2; manifest=$3
 [[ "$runtime" != root && "$runtime" != bevans-publish ]] && id "$runtime" >/dev/null
 [[ -f "$sshkey" && -f "$manifest" ]] && ssh-keygen -lf "$sshkey" >/dev/null
 openssl pkey -pubin -in "$manifest" -noout
+bits=$(openssl rsa -pubin -in "$manifest" -text -noout | sed -n 's/^Public-Key: (\([0-9][0-9]*\) bit)$/\1/p')
+[[ "$bits" =~ ^[0-9]+$ && "$bits" -ge 2048 ]]
 groupadd -f bevans-updates-read
 id bevans-publish >/dev/null 2>&1 || useradd -m -s /bin/sh bevans-publish
 passwd -l bevans-publish >/dev/null
@@ -28,6 +30,9 @@ install -o root -g root -m 0755 "$(dirname "$0")/publish.py" /usr/local/sbin/bev
 install -o root -g root -m 0644 "$(dirname "$0")/bevans-update-retention.service" /etc/systemd/system/bevans-update-retention.service
 install -o root -g root -m 0644 "$(dirname "$0")/bevans-update-retention.timer" /etc/systemd/system/bevans-update-retention.timer
 home=$(getent passwd bevans-publish | cut -d: -f6)
+[[ -n "$home" && -d "$home" && ! -L "$home" && "$(realpath "$home")" == "$home" ]]
+# O usuário restrito não pode substituir .ssh renomeando o diretório pai.
+chown root:root "$home"; chmod 0755 "$home"
 install -d -o root -g root -m 0755 "$home" "$home/.ssh"
 read -r keytype keydata _ < "$sshkey"
 [[ "$keytype" == ssh-ed25519 && "$keydata" =~ ^[A-Za-z0-9+/=]+$ ]]

@@ -2,6 +2,7 @@ import io, json, pathlib, subprocess, tarfile, tempfile, unittest, hashlib, base
 from publish import publish, rollback, CERT
 from bevans_retention import Policy, prune, totals, MARGIN
 import os, time
+from unittest.mock import patch
 class Publication(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
@@ -52,6 +53,26 @@ class Publication(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue((self.root/"stable/14").is_dir())
         self.assertTrue((self.root/"stable/15").is_dir())
+    def test_rollback_recusa_manifesto_linkado(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        publish(self.bundle(12),self.root,1000000,0,10)
+        p=self.root/"stable/11/update-manifest.json"
+        saved=self.root/"saved-manifest";p.rename(saved);p.symlink_to(saved)
+        with self.assertRaises(ValueError):rollback(self.root,"stable")
+        self.assertEqual("12",(self.root/"stable/current").read_text().strip())
+    def test_staging_agregado_e_falha_de_alocacao_preservam_ativo(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        stale=self.root/".incoming-abcdef12";stale.mkdir()
+        (stale/"bevans-arm64.apk").write_bytes(b"x"*100000)
+        with self.assertRaises(ValueError):
+            publish(self.bundle(12),self.root,150000,0,10)
+        self.assertEqual("11",(self.root/"stable/current").read_text().strip())
+        self.assertFalse((self.root/"stable/12").exists())
+        self.assertTrue(stale.exists())
+        with patch("publish.os.posix_fallocate",side_effect=OSError("sem espaco")):
+            with self.assertRaises(OSError):publish(self.bundle(12),self.root,1000000,0,10)
+        self.assertEqual("11",(self.root/"stable/current").read_text().strip())
+        self.assertEqual([stale],list(self.root.glob(".incoming-*")))
     def test_quota(self):
         with self.assertRaises(ValueError):publish(self.bundle(11),self.root,1,0,10)
         self.assertFalse((self.root/"stable/current").exists())

@@ -66,6 +66,9 @@ public class OperacaoController {
     @PutMapping("/EXCURSAO/{ref}/paradas/conclusao") public ResponseEntity<OperacaoService.ProgressoExcursao> concluirExcursao(@PathVariable Long ref,@RequestBody OperacaoService.ConclusaoExcursao pedido){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.concluirParadaExcursao(ref,access.uid(),pedido));
     }
+    @GetMapping("/EXCURSAO/inscricao/{inscricaoId}/minhas") public ResponseEntity<List<OperacaoService.ExecucaoIndividual>> minhasExecucoesExcursao(@PathVariable Long inscricaoId){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.minhasExecucoesExcursao(inscricaoId,access.uid()));
+    }
     @GetMapping("/EXCURSAO/{ref}/minha") public OperacaoDTO.Registro minhaExcursao(@PathVariable Long ref){return service.minhaExcursao(ref,access.uid());}
     @GetMapping("/EXCURSAO/{ref}/minha/historico") public List<OperacaoDTO.Evento> historicoMinhaExcursao(@PathVariable Long ref){return service.historicoMinhaExcursao(ref,access.uid());}
     @PutMapping("/EXCURSAO/{ref}/minha/estado") public OperacaoDTO.Registro alterarMinhaExcursao(@PathVariable Long ref,@RequestBody OperacaoDTO.Alteracao d){return service.alterarMinhaExcursao(ref,access.uid(),d);}

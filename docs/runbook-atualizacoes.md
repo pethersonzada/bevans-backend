@@ -43,3 +43,42 @@ O publicador usa `posix_fallocate` por arquivo, antes do corpo; a VM deve oferec
 Em interrupção entre rename e ponteiros, suspender publicação e retenção (flags false), parar acesso à distribuição em janela autorizada, preservar cópia completa em armazenamento separado, conferir chaves públicas, manifesto e hashes. Determinar maior versionCode já distribuído por todas as origens (inclusive backup/EAS); nunca presumir que o backup contém o maior code. Administrador root pode usar `bevans-publish-update --recover stable CURRENT PREVIOUS MINIMUM_HIGHWATER` (PREVIOUS pode ser none somente se não houver anterior a preservar). Não conceder esse argumento ao publicador SSH. Seleção explícita verifica assinatura/hash dos dois releases, trava publicação e leitura, conserva maior highwater entre baseline, diretórios, ponteiro atual e mínimo externo. Repetir a mesma seleção se houver nova interrupção; não excluir órfãos sem verificação. Conferir dry-run e manifestos dos dois canais antes de reabilitar. Restore deve ocorrer em cópia isolada, preservar dono/modos, nunca substituir o inode read.lock sob serviço ativo; copiar conteúdo validado apenas durante janela autorizada. Rollback de servidor não é downgrade de APK instalado.
 
 Perfil sintético usa heap Java de 96 MiB no teste de transferência, arquivo de 64 MiB, 32 Range quentes, CPU da thread e tamanho dos hashes; 4 streams concorrentes em fixture pequena e contenção POSIX real entre Java/Python. Não representa latência HTTPS, RSS total, CPU compartilhada, page cache, PostgreSQL ou Nginx da VM; medir esses valores em homologação, sem tratar resultados sintéticos como garantia de capacidade.
+
+## Checklist operacional definitivo, separado da conclusão técnica
+
+**Não executar nesta conversa.** Cada etapa real depende de autorização expressa, revisão do HEAD aprovado e janela de homologação/implantação. Nenhuma credencial ou valor sensível em Git, logs ou linha de comando. A preparação pode ser auditada sem ativar distribuição, timer ou workflows.
+
+### 1. Configuração e limites da VM existente
+- Reconfirmar `free -h`, `swapon --show`, `df -h /var/lib/bevans`, `df -i /var/lib/bevans`, `lsblk -f`, `ss -lntp`; diagnóstico informado: 956 MiB RAM e 2 GiB swap. Verificar escritores concorrentes e isolamento de filesystem/quota; alertar antes de 5 GiB livres. Não presumir que swap substitui RAM.
+- OCI console: conferir tipo de conta, região, franquia/limite de saída, utilização, alertas de orçamento e limites de serviço; estimar bytes do par por distribuição/retomadas. Nenhuma contratação.
+
+### 2. Provisionamento seguro e proteções externas
+- Proprietário gera SSH Ed25519 exclusiva, valida fingerprint do host por canal independente, separa chave de transporte RSA-OAEP, assinatura do manifesto RSA >=2048, keystore Android e credenciais Firebase. Não reutilizar credenciais administrativas. Verificar identidade/certificado Android já instalado antes de provisionar. Manter privados fora da VM e do APK, exceto identidade SSH estritamente necessária no ambiente de publicação; VM recebe apenas PEM público do manifesto e authorized_keys pública.
+- GitHub Settings > Environments: revisar android-release-build, android-release-manifest e android-release-publish; revisores independentes, prevenção de autoaprovação e branches autorizadas, secrets separados, permissões mínimas. Confirmar BEVANS_RELEASE_ENABLED, BEVANS_RELEASE_PUBLISH_ENABLED e BEVANS_ANDROID_HOMOLOGACAO_ENABLED desabilitadas; não disparar preview antigo de main. Nunca usar log ou export de secrets como evidência.
+- Google Cloud/Firebase: revisar restrições de todas as chaves públicas encontradas nos APKs históricos e configuração atual. Android: package/certificado exigido pelo produto; Web: referrers/origens permitidos; restringir APIs necessárias, quotas e monitoramento; testar credencial fora do contexto autorizado. Não confundir chave pública de configuração com segredo, não afirmar restrição aplicada sem inspeção.
+
+### 3. Armazenamento privado
+- Em janela autorizada, validar os dois diretórios existentes com `stat -c '%U:%G:%a:%h' /var/lib/bevans /var/lib/bevans/updates`; executar setup-vm.sh somente com argumentos e identidade aprovados. Verificar root:bevans-updates-read 0750 nos diretórios e 0640 nos arquivos; read.lock inode estável, root dono, hardlink único; conta SSH sem leitura de releases nem shell livre; www-data fora do grupo. Verificar `id` dos usuários e `sudo -l -U bevans-publish` sem publicar segredos. Publicação/retentionEnabled continuam false, baselineVersionCode confirmado por ledger, grants mínimos separados por canal.
+
+### 4. Backend e banco
+- Revisar service.example e caminhos JAR/env, usuário dedicado sem root, grupo de leitura e flags false. Verificar bind loopback e autenticação Firebase com token de teste. Migrações e backup PostgreSQL separados, em etapa de implantação expressamente autorizada. Validar unit via systemd-analyze verify antes de instalação e nunca reiniciar serviço sem autorização.
+
+### 5. Nginx protegido
+- Integrar modelo location somente ao server HTTPS já existente, sem alias/root de APKs, sem cache/buffering de download e sem X-Accel-Redirect. Validar nginx -t e revisão de configuração sanitizada; recusar acesso direto, 401 sem autenticação, 403 sem grant, no-store, 206/416 com Range correto, retomada e isolamento. Não usar usuário Nginx para ler releases. Só recarregar quando autorizado.
+
+### 6. Retenção controlada
+- Backup consistente, validar quota 2 GiB + staging adicional 2 GiB, 5 GiB livres, ponteiros, manifests e read.lock. Executar apenas dry-run na janela de homologação; revisar candidatos/journal, confirmar ativos e rollback preservados. Somente então autorizar retentionEnabled, instalar/ativar timer e conferir próxima execução. Em leitura/publicação ativa, aguardar nova tentativa; não matar leitor nem remover arquivo manualmente.
+
+### 7. Homologação física
+- Android real ARM64 e universal: assinatura instalada, versionCode monotônico, consentimento, instalação por cima e preservação de sessão/dados, cancelamento, perda de rede, Range, revogação, troca de conta, falta de espaço, morte de processo, operação ativa, recuperação. Web: fluxo individual e navegação com backend de homologação. Medir MemAvailable, RSS total e por processo, CPU, swap-in/out, page cache, latências e saída OCI em carga controlada. O perfil local/CI não substitui os limites reais.
+
+### 8. Bootstrap dos clientes existentes
+- Levantar versões/certificados realmente instalados. Distribuir bootstrap schema 2 por canal privado autorizado, code superior, mesma assinatura, hash conferido e autorização individual; não depender de release pública/schema 1 remoto. Confirmar compatibilidade antes de retirar qualquer contrato legado.
+
+### 9. Primeira publicação privada
+- Confirmar todas as gates dos SHAs aprovados, ambiente protegido e aprovação específica. Workflow manual, channel/sha/versionCode revisados, publish inicialmente false; par validado e sealed. Somente com aprovação publicar tar pelo comando SSH fixo, manter backend desabilitado até smoke, testar grant e revogação, liberar acesso restrito. Não publicar APK de preview aberto. Preservar logs sanitizados e hash/ledger.
+
+### 10. Monitoramento, backup, recuperação
+- Acompanhar armazenamento/egress, CPU/RSS/swap, respostas 401/403/429/503, erros de I/O, quedas de hash, tempo de download, timer e highwater. Backup criptografado fora do root, captura consistente sob locks/exclusão de serviço em janela autorizada, incluindo ponteiros, manifestos, APKs válidos, grants e config (sem chaves privadas no bundle). Guardar ledger highwater independente do backup. Restauração primeiro em diretório isolado, validar hashes/assinaturas, permissões, ambos canais; não substituir inode lock sob serviço ativo. Reconciliação explícita recover com mínimo externo, dry-run, smoke e autorização para reativar. Rollback de servidor não faz downgrade de clientes já instalados: versão corretiva deve usar code maior.
+
+Bloqueios externos: permissões/recursos reais, ambiente de release, chaves Google e credenciais, limites OCI, homologação física e bootstrap. Não são melhorias de implementação pendentes por si mesmas; impedem autorização de implantação. X-Accel-Redirect opcional futuro condicionado a necessidade medida. Evidência sintética: docs/validacao-transporte-recuperacao-fase8.md.

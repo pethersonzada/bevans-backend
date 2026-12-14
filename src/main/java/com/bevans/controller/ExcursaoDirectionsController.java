@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 public class ExcursaoDirectionsController {
     private final MapboxGateway gateway;private final ExcursaoDirectionsService fonte;private final AccessPolicy access;
     public ExcursaoDirectionsController(MapboxGateway gateway,ExcursaoDirectionsService fonte,AccessPolicy access){this.gateway=gateway;this.fonte=fonte;this.access=access;}
-    public record Pedido(@NotNull @PositiveOrZero Long revisao,@NotNull @Min(1) Integer inicio,@NotNull @Min(1) Integer fim,
+    public record Pedido(@NotNull @PositiveOrZero Long revisao,@NotNull @PositiveOrZero Integer inicio,@NotNull @PositiveOrZero Integer fim,
                          @NotNull MapboxGateway.Tentativa tentativa,@NotNull UUID requestId){}
     @PostMapping
     public ResponseEntity<MapboxGateway.Resultado> navegar(@PathVariable Long excursaoId,@PathVariable Long execucaoId,@Valid @RequestBody Pedido p){

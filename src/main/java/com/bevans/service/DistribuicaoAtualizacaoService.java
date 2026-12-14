@@ -63,7 +63,7 @@ public class DistribuicaoAtualizacaoService {
     private static byte[] pequeno(Path p,int max)throws IOException{
         try(var in=Files.newInputStream(p,LinkOption.NOFOLLOW_LINKS)){
             byte[] bytes=in.readNBytes(max+1);
-            if(bytes.length==0||bytes.length>max)throw new IOException();
+            if(bytes.length>max)throw new IOException();
             return bytes;
         }
     }

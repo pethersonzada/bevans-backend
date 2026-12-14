@@ -8,9 +8,9 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseToken;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import java.util.*;
 import static org.mockito.Mockito.*;
@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect","spring.jpa.hibernate.ddl-auto=create-drop"})
 @AutoConfigureMockMvc
 class RotasPublicasFluxoHttpTest {
-    @MockBean FirebaseConfig firebaseConfig;
+    @MockitoBean FirebaseConfig firebaseConfig;
     @Autowired MockMvc mvc;
     @Autowired UsuarioRepository usuarios;
     @Autowired ObjectMapper json;

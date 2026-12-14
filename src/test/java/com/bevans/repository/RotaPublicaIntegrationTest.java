@@ -6,9 +6,9 @@ import com.bevans.service.*;
 import com.bevans.exception.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import java.time.*;
 import java.util.*;
@@ -21,7 +21,7 @@ class RotaPublicaIntegrationTest {
     @Autowired RotaPublicaService service;
     @Autowired TurmaService turmaService;
     @Autowired ParadaPublicaRepository paradas;
-    @MockBean GeocodingService geocoding;
+    @MockitoBean GeocodingService geocoding;
     private Usuario usuario(String tipo) {
         String chave=UUID.randomUUID().toString();Usuario u=new Usuario();u.setNome(chave);u.setEmail(chave+"@example.test");u.setTelefone(chave);u.setTipo(tipo);return em.persist(u);
     }

@@ -3,8 +3,8 @@ package com.bevans.security;
 import com.bevans.controller.MapboxGatewayController;
 import com.bevans.service.MapboxGateway;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
 import static org.mockito.Mockito.*;
@@ -14,7 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers=MapboxGatewayController.class)
 @Import({SecurityConfig.class,AccessPolicy.class})
 class MapboxGatewayHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean MapboxGateway gateway;
+    @MockitoBean MapboxGateway gateway;
     private static final String PEDIDO="{\"revisao\":0,\"inicio\":1,\"fim\":2,\"tentativa\":\"RAIO\"}";
     @Test void semFirebaseNaoAcessaGateway() throws Exception {
         mvc.perform(post("/viagens/1/directions").contentType("application/json").content(PEDIDO))

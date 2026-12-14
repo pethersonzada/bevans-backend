@@ -91,7 +91,7 @@ public class SecurityConfig {
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Cache-Control","no-store"))
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Pragma","no-cache"))
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Expires","0"))
-                .withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
+                .withObjectPostProcessor(new org.springframework.security.config.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
                 @Override public <O extends org.springframework.security.web.header.HeaderWriterFilter> O postProcess(O filter) {
                     // CVE-2026-22732: mitigação oficial enquanto a plataforma é atualizada.
                     filter.setShouldWriteHeadersEagerly(true);return filter;

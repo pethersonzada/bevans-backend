@@ -46,14 +46,19 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
 
       - name: Validar concorrência operacional direcionada no PostgreSQL 16
         env:
           HIBERNATE_DDL_AUTO: validate
-        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT,ReservaAtualizacaoPostgresIT test
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=ConcorrenciaOperacionalPostgresIT,ReservaAtualizacaoPostgresIT test
 
       - name: Executar testes
-        run: mvn --batch-mode --no-transfer-progress clean verify
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress clean verify
 
       - name: Guardar XML da suíte de API simulada
         run: |
@@ -73,7 +78,7 @@ jobs:
       - name: Validar PostgreSQL e migrações
         env:
           HIBERNATE_DDL_AUTO: validate
-        run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation verify
+        run: mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress -Ppostgres-validation verify
 
       - name: Validar privilégios da role da aplicação
         env:
@@ -100,3 +105,70 @@ jobs:
             ${{ runner.temp }}/bevans-migrations.sha256
           if-no-files-found: error
           retention-days: 14
+
+  osv:
+    name: OSV dependências Maven (candidato)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
+      - name: Resolver dependências efetivas
+        run: |
+          git rev-parse HEAD
+          mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-candidate.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maven-dependencies-candidate
+          path: ${{ runner.temp }}/dependencies-candidate.txt
+      - name: Verificar vulnerabilidades Maven com OSV
+        uses: google/osv-scanner-action/osv-scanner-action@0e457b42d0120153c352875e9b758b1e5c58c7e5
+        with:
+          scan-args: |-
+            -L pom.xml
+
+  osv-baseline:
+    name: OSV dependências Maven (baseline auditada)
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 103
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: '69ecc7d7acf7f79beaa1e398d31a5d3325171c58'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Configurar mirror público do Maven Central apenas no CI
+        run: |
+          cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>
+          EOF
+      - name: Resolver dependências da baseline
+        run: |
+          test "$(git rev-parse HEAD)" = '69ecc7d7acf7f79beaa1e398d31a5d3325171c58'
+          mvn --settings "$RUNNER_TEMP/bevans-maven-settings.xml" --batch-mode --no-transfer-progress dependency:tree -DoutputFile="$RUNNER_TEMP/dependencies-baseline.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maven-dependencies-baseline
+          path: ${{ runner.temp }}/dependencies-baseline.txt
+      - name: Reproduzir análise OSV da main sem modificá-la
+        uses: google/osv-scanner-action/osv-scanner-action@0e457b42d0120153c352875e9b758b1e5c58c7e5
+        with:
+          scan-args: |-
+            -L pom.xml

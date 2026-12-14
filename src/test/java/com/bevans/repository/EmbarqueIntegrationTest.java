@@ -7,8 +7,8 @@ import com.bevans.service.*;
 import com.bevans.exception.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.*;
@@ -30,7 +30,7 @@ class EmbarqueIntegrationTest {
     @Autowired AlunoTurmaRepository vinculos;
     @Autowired ViagemService viagens;
     @Autowired Clock clock;
-    @MockBean GeocodingService geocoding;
+    @MockitoBean GeocodingService geocoding;
 
     private record Cenario(Long rota,Long turma,Long dono,Long parada) {}
     private Usuario usuario(String tipo) {

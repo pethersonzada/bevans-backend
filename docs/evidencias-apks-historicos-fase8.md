@@ -21,3 +21,23 @@ Repositório exclusivo: pethersonzada/bevans-frontend. Dados sanitizados do run 
 - 16112590924: consulta indisponível: INVALID_ARGUMENT: Error code: INVALID_ARGUMENT; Error: HTTPError: 400: GitHub Fetch URL is not an allowed public GitHub repository or search endpoint. (Response; nome nav-sdk-lab-sem-token; run 47935548668; SHA não reconfirmado; branch não reconfirmada; workflow ?/?; package com.bevans.navpoc; versão 0.1-lab (1); assinatura válida true; certificado 44e6581259517ac13eec463e8729b6f05210fa1c96da1869ac8086a5aaa8eda1; SHA-256 APK 4c82239771b04f9297deaded2e6558a0b079b0b1e631ab294a51492ca802cc15; ZIP 87979739 bytes.
 
 Nenhum APK deve ser distribuído por artifact aberto. Apagar o artifact não revoga cópias previamente baixadas. Se expirado/indisponível, não tentar excluir novamente sem confirmar estado. Autorização explícita do proprietário obrigatória.
+
+## Reconfirmação paginada bem-sucedida
+Repositório frontend ID 1180026382. Todos os 17 IDs listados, não expirados, com repository_id e head_repository_id correspondentes. Origem atual:
+- 16696548849: bevans-preview-arm64; run 49160164597; integracao/monorepo-frontend; bfb0e39f4d3b9d880eba068ce8b11b4227b3b3eb; expired=false; repository_id=1180026382.
+- 16696525235: bevans-preview-arm64; run 49159142086; integracao/monorepo-frontend; 4c1f16aa03ef5b9cfac1072eb204219a6aa0c395; expired=false; repository_id=1180026382.
+- 16696406895: bevans-preview; run 49160164597; integracao/monorepo-frontend; bfb0e39f4d3b9d880eba068ce8b11b4227b3b3eb; expired=false; repository_id=1180026382.
+- 16695548781: bevans-preview; run 49158752286; integracao/monorepo-frontend; 3246b47f4563b9d82c4ff56965276108f61d3908; expired=false; repository_id=1180026382.
+- 16626644992: bevans-preview; run 48997051862; main; f2c9d002bfa05d1e08924a89c67c11fc8f1152da; expired=false; repository_id=1180026382.
+- 16551602349: bevans-preview-arm64; run 48834107314; melhorias/apk-arm64; afb6a09316a43a04e6631d93afa962d4dfa86ebe; expired=false; repository_id=1180026382.
+- 16549126976: bevans-preview-arm64; run 48830300173; melhorias/apk-arm64; 619e73b481c09c952da47c45c80fc664425862dd; expired=false; repository_id=1180026382.
+- 16465615569: bevans-preview; run 48660666459; main; 29c7b554a81884d4e3de6d8f924062af4eabe52d; expired=false; repository_id=1180026382.
+- 16458707654: bevans-preview; run 48648237681; melhoria/aderencia-visual-trajeto; 1a0590b304bd8fad83feebadfde55d90abba870a; expired=false; repository_id=1180026382.
+- 16431363519: bevans-preview; run 48598112178; melhoria/aderencia-visual-trajeto; 71ae26f6149b9ada1d5b16101ffe059dfeb56446; expired=false; repository_id=1180026382.
+- 16192059064: bevans-preview; run 48108794996; main; 58e2c437f088d463d31c71d9183fc2edfb4c46d8; expired=false; repository_id=1180026382.
+- 16177178919: bevans-preview; run 48071769871; integracao/navegacao-completa; 50a456c994654fffd58b78c314b16459bbd5d4ca; expired=false; repository_id=1180026382.
+- 16175071255: bevans-preview; run 48070813159; integracao/navegacao-completa; c2a84485d90e76f633f0faac26ff5967fd713456; expired=false; repository_id=1180026382.
+- 16171151717: bevans-preview; run 48064391606; integracao/navegacao-completa; f188116f6b07d403f99e319a4b1c8b91180ac0e2; expired=false; repository_id=1180026382.
+- 16165952241: bevans-preview; run 48052432715; integracao/navegacao-completa; 73294f0465b8236a737145d5406a9d9d005a5dec; expired=false; repository_id=1180026382.
+- 16129150831: bevans-preview; run 47969231818; main; 5bdcf69c70136a6b76f0dad10eeea720874773fa; expired=false; repository_id=1180026382.
+- 16112590924: nav-sdk-lab-sem-token; run 47935548668; experiment/nav-sdk-android-audit; 38b880e174884e03eb5fa1ed0da2b0b6e652ce43; expired=false; repository_id=1180026382.

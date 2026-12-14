@@ -1,6 +1,6 @@
 package com.bevans.repository;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 @DataJpaTest(properties={"spring.config.import=",
  "spring.datasource.url=jdbc:postgresql://127.0.0.1:55435/bevans_validation?currentSchema=invite_service",
  "spring.datasource.username=postgres","spring.datasource.password=local-test-only",

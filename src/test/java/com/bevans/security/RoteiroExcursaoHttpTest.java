@@ -2,15 +2,15 @@ package com.bevans.security;
 import com.bevans.controller.RoteiroExcursaoController;
 import com.bevans.service.RoteiroExcursaoService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(controllers=RoteiroExcursaoController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class RoteiroExcursaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean RoteiroExcursaoService service;
+    @MockitoBean RoteiroExcursaoService service;
     @Test void planejamentoExigeMotoristaENaoPodeSerAcessadoPorConvite() throws Exception {
         mvc.perform(post("/excursoes/1/planejamento").header("X-Convite","convite")).andExpect(status().isUnauthorized());
         identidade("aluno",usuario(2,"PASSAGEIRO"));try(var ignored=firebase("valido","aluno")){

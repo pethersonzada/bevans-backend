@@ -3,15 +3,15 @@ import com.bevans.controller.*;
 import com.bevans.service.OperacaoService;
 import com.bevans.model.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(controllers={OperacaoController.class,OperacaoExcursaoPublicoController.class,ExecucoesInscricaoPublicoController.class}) @Import({SecurityConfig.class,AccessPolicy.class})
 class OperacaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean OperacaoService service;
+    @MockitoBean OperacaoService service;
     @Test void snapshotExigeFirebaseSemCache() throws Exception {
         mvc.perform(get("/operacoes/VIAGEM/5/snapshot")).andExpect(status().isUnauthorized());
         identidade("motorista",usuario(1,"MOTORISTA"));

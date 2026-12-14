@@ -22,6 +22,7 @@ class DistribuicaoAtualizacaoServiceTest {
         when(users.findByFirebaseUid("a")).thenReturn(Optional.of(new Usuario()));
         when(users.findByFirebaseUid("b")).thenReturn(Optional.of(new Usuario()));
         Files.writeString(root.resolve("grants.txt"),"stable a\nexperimental b\n");
+        Files.createFile(root.resolve("read.lock"));
         var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);key=generator.generateKeyPair();
         Files.writeString(root.resolve("manifest-public.pem"),Base64.getEncoder().encodeToString(key.getPublic().getEncoded()));
         criar("stable");criar("experimental");
@@ -62,6 +63,18 @@ class DistribuicaoAtualizacaoServiceTest {
         status(503,()->service.baixar("a","stable",42,"arm64",null,new MockHttpServletResponse()));
         Files.writeString(v.resolve("update-manifest.json"),"{}");
         status(503,()->service.versao("a","stable"));
+    }
+    @Test void limpezaExclusivaImpedeAberturaEReadLockAusenteFalhaFechado()throws Exception{
+        try(var file=java.nio.channels.FileChannel.open(root.resolve("read.lock"),StandardOpenOption.WRITE);
+            var locked=file.lock()){
+            status(503,()->service.versao("a","stable"));
+            status(503,()->service.baixar("a","stable",42,"arm64","bytes=1-",new MockHttpServletResponse()));
+        }
+        var response=new MockHttpServletResponse();
+        service.baixar("a","stable",42,"arm64","bytes=1-",response);
+        assertEquals(206,response.getStatus());
+        Files.delete(root.resolve("read.lock"));
+        status(503,()->service.autorizar("a","stable",42,"arm64"));
     }
     @Test void arquivoAusenteOuLinkNaoDisponibilizaRelease()throws Exception{
         Path file=root.resolve("stable/42/bevans-arm64.apk");Files.delete(file);

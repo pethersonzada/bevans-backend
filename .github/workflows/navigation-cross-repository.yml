@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
       - 'scripts/ci/resolve-frontend.sh'
+      - 'scripts/ci/resolve-frontend.test.cjs'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
     inputs:
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","4c1f16aa03ef5b9cfac1072eb204219a6aa0c395"]') }}
+        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","bfb0e39f4d3b9d880eba068ce8b11b4227b3b3eb"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -38,6 +39,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Testar resolvedor com fixtures locais
+        run: node --test scripts/ci/resolve-frontend.test.cjs
       - name: Identificar diretório e verificar revisão
         id: layout
         env:

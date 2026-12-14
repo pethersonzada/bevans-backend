@@ -4,8 +4,8 @@ import com.bevans.controller.GeocodingController;
 import com.bevans.service.GeocodingService;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -17,7 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = GeocodingController.class)
 @Import({SecurityConfig.class, AccessPolicy.class})
 class GeocodingHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean GeocodingService service;
+    @MockitoBean GeocodingService service;
     private static final String BUSCA = "{\"query\":\"Rua Exemplo\",\"mode\":\"SUGGESTIONS\"}";
 
     @Test void exigeTokenEPermiteCadastroAntesDoPerfil() throws Exception {

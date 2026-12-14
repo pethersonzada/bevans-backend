@@ -4,8 +4,8 @@ import com.bevans.repository.RotaPublicaRepository;
 import com.bevans.service.EmbarqueService;
 import com.bevans.dto.EmbarqueRequest;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -14,8 +14,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers=EmbarqueController.class)
 @Import({SecurityConfig.class,AccessPolicy.class,RotaPublicaAccess.class})
 class EmbarqueHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean EmbarqueService service;
-    @MockBean RotaPublicaRepository publicas;
+    @MockitoBean EmbarqueService service;
+    @MockitoBean RotaPublicaRepository publicas;
     @Test void identidadeDoPedidoVemDoTokenNaoDoCorpo() throws Exception {
         identidade("aluno",usuario(2,"PASSAGEIRO"));
         try(var auth=firebase("token","aluno")) {

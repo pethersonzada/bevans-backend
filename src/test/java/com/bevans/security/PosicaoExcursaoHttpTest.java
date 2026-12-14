@@ -2,15 +2,15 @@ package com.bevans.security;
 import com.bevans.controller.PosicaoExcursaoController;
 import com.bevans.service.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(PosicaoExcursaoController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class PosicaoExcursaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean PosicaoExcursaoService service;@MockBean PosicaoStreamService streams;
+    @MockitoBean PosicaoExcursaoService service;@MockitoBean PosicaoStreamService streams;
     @Test void conviteNaoPermiteEnviarLocalizacaoEOrganizadorVemDoFirebase()throws Exception{
         mvc.perform(put("/execucoes-excursao/2/localizacao").header("X-Convite","convite").contentType("application/json").content("{}")) .andExpect(status().isUnauthorized());
         try(var ignored=firebase("valido","organizador")){

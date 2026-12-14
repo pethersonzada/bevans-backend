@@ -141,13 +141,46 @@ def rollback_locked(root,channel):
     atomic_text(p/"previous",current);atomic_text(p/"current",previous)
     return channel,previous
 
+def recover(root,channel,current,previous,minimum):
+    """Reconciliação explícita pelo administrador; nunca escolhe release automaticamente."""
+    require(channel in CHANNELS and type(current) is int and 0<current<=2147483647
+            and (previous is None or type(previous) is int and 0<previous<=2147483647 and previous!=current)
+            and type(minimum) is int and 0<=minimum<=2147483647,"recuperacao invalida")
+    with lock(root,".publish.lock"),lock(root,"read.lock",reader=True):
+        versions=[]
+        for c in CHANNELS:
+            folder=root/c;safe_stat(folder,True)
+            for entry in folder.iterdir():
+                if entry.name.isdecimal():
+                    require(re.fullmatch(r"[1-9][0-9]{0,9}",entry.name) and int(entry.name)<=2147483647,"versao invalida")
+                    release_dir(entry);versions.append(int(entry.name))
+        folder=root/channel
+        require(verify(folder/str(current),root)==(channel,current),"current invalido")
+        if previous is not None:
+            require(verify(folder/str(previous),root)==(channel,previous),"previous invalido")
+        high=max([minimum,number(root/"highwater",0),current]+versions)
+        atomic_text(root/"highwater",high)
+        if previous is not None:atomic_text(folder/"previous",previous)
+        else:
+            old=folder/"previous"
+            if old.exists() or old.is_symlink():
+                safe_stat(old);old.unlink();fsync_dir(folder)
+        atomic_text(folder/"current",current)
+        audit("recovery_reconciled",channel=channel,version=current,highwater=high)
+        return channel,current
+
 def main():
     require(os.geteuid()==0,"requer executor restrito root")
     require(not ROOT.is_symlink() and ROOT.resolve()==ROOT,"root invalido")
     cfg=json.loads(CONFIG.read_text())
     quota,reserve=cfg["quotaBytes"],cfg["reserveBytes"]
     policy=Policy.config(cfg.get("retention",{}))
-    if len(sys.argv)==3 and sys.argv[1]=="--rollback":
+    if len(sys.argv)==6 and sys.argv[1]=="--recover":
+        require(cfg.get("enabled") is False and cfg.get("retentionEnabled") is False,"desabilitar publicacao e retencao antes da recuperacao")
+        require(type(cfg.get("baselineVersionCode")) is int,"baseline invalida")
+        result=recover(ROOT,sys.argv[2],int(sys.argv[3]),None if sys.argv[4]=="none" else int(sys.argv[4]),
+                       max(cfg["baselineVersionCode"],int(sys.argv[5])))
+    elif len(sys.argv)==3 and sys.argv[1]=="--rollback":
         result=rollback(ROOT,sys.argv[2])
     elif sys.argv[1:] in (["--prune"],["--dry-run"]):
         dry=sys.argv[1]=="--dry-run"

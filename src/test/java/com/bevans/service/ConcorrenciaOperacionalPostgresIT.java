@@ -80,7 +80,9 @@ class ConcorrenciaOperacionalPostgresIT {
         var relogio=(OperacaoIntegrationTest.Relogio)clock;
         relogio.agora=relogio.inicial;
         observador.confirmados.clear();
-        assertEquals(16,jdbc.queryForObject("select current_setting('server_version_num')::int / 10000",Integer.class));
+        int expectedMajor=Integer.parseInt(System.getenv().getOrDefault("BEVANS_TEST_POSTGRES_MAJOR","16"));
+        assertTrue(expectedMajor==14 || expectedMajor==16,"Versao PostgreSQL de teste nao suportada");
+        assertEquals(expectedMajor,jdbc.queryForObject("select current_setting('server_version_num')::int / 10000",Integer.class),"Versao real do PostgreSQL deve corresponder ao perfil de CI");
         assertTrue(jdbc.queryForObject("select current_schema()",String.class).startsWith("operacao_"));
     }
     @AfterEach void limpar(){

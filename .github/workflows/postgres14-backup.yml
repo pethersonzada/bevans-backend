@@ -72,6 +72,7 @@ jobs:
       - name: Validar migrations, concorrencia, repositorios e servicos
         env:
           HIBERNATE_DDL_AUTO: validate
+          BEVANS_TEST_POSTGRES_MAJOR: '14'
         run: |
           cat > "$RUNNER_TEMP/bevans-maven-settings.xml" <<'EOF'
           <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"><mirrors><mirror><id>central-google-mirror</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>

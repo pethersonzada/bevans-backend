@@ -29,6 +29,18 @@ UNITS = {"nginx": "nginx.service", "postgresql": "postgresql.service",
 MAX_REQUEST = 65536
 MAX_RESPONSE = 65536
 MAX_BACKUPS = 3
+CRITICAL = ("nginx_reload","tls_renew","publisher_disable","backend_restart",
+            "backend_deploy","backend_rollback","mcp_update")
+
+def controlled():
+    # Root installation directory; never import a module from staging or caller paths.
+    if str(INSTALL) not in sys.path:
+        sys.path.insert(0,str(INSTALL))
+    import controlled_ops
+    return controlled_ops
+
+def broker_module():
+    return sys.modules[__name__]
 BACKUP_FILES = ("database.dump", "schema.sql", "counts.json", "roles.sql",
                 "tablespaces.json", "databases.json", "metadata.json", "toc.txt", "sha256.json")
 PLAN_FIELDS = {"frontendSha", "backendSha", "jarSha256", "versionCode", "channel"}
@@ -204,6 +216,7 @@ def config_status():
     path = Path("/etc/bevans/update-publish.json")
     if path.exists() or path.is_symlink():
         data = read_json(path)
+        result["publisherSha256"] = digest(path)
         result["publisher"] = {k: data.get(k) for k in
              ("enabled", "retentionEnabled", "baselineVersionCode", "quotaBytes", "reserveBytes")
              if type(data.get(k)) in (bool, int, type(None))}
@@ -266,8 +279,10 @@ def job_status(jid):
     return {k: result[k] for k in ("id", "operation", "status", "created", "finished",
                                   "backup_id", "error", "evidence") if k in result}
 
-def submit_job(operation, backup_id=None, restore_job_id=None):
-    require(operation in ("backup", "restore_check", "migration039"), "job_not_allowed")
+def submit_job(operation, backup_id=None, restore_job_id=None, critical=None):
+    require(operation in ("backup", "restore_check", "migration039", *CRITICAL), "job_not_allowed")
+    require((operation in CRITICAL and type(critical) is dict) or
+            (operation not in CRITICAL and critical is None), "critical_authorization_required")
     if operation in ("restore_check", "migration039"):
         require(type(backup_id) is str and JOB_ID.fullmatch(backup_id), "invalid_backup_id")
         require(job_status(backup_id)["operation"] == "backup" and
@@ -291,7 +306,7 @@ def submit_job(operation, backup_id=None, restore_job_id=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         for p in (ROOT / "jobs").glob("*.json"):
             old = read_json(p)
-            if old["status"] in ("queued", "running"):
+            if old["status"] in ("queued", "running", "waiting_confirmation"):
                 state = run(["/usr/bin/systemctl", "is-active",
                     "bevans-infra-job-" + old["id"] + ".service"], check=False)
                 if state.stdout.strip() in ("active", "activating", "reloading") or time.time()-old["created"] < 45:
@@ -305,19 +320,31 @@ def submit_job(operation, backup_id=None, restore_job_id=None):
         jid = uuid.uuid4().hex
         record = {"id": jid, "operation": operation, "status": "queued",
                   "created": int(time.time()), "backup_id": backup_id,
-                  "restore_job_id": restore_job_id}
+                  "restore_job_id": restore_job_id, "critical": critical}
         atomic_json(job_path(jid), record)
         try:
-            run(["/usr/bin/systemd-run", "--no-block", "--quiet",
-                 "--unit=bevans-infra-job-" + jid,
-                 "--property=RuntimeMaxSec=900", "--property=MemoryMax=320M",
-                 "--property=TasksMax=64", "--property=UMask=0077",
-                 "--property=NoNewPrivileges=true", "--property=ProtectHome=true",
-                 "--property=ProtectSystem=strict", "--property=PrivateTmp=true",
-                 "--property=ReadWritePaths=/var/lib/bevans-infra-admin",
-                 "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
-                 "--property=IPAddressDeny=any", "--property=IPAddressAllow=localhost",
-                 "/usr/bin/python3", "-I", str(INSTALL / "admin_broker.py"), "--job", jid])
+            props=["--property=RuntimeMaxSec=900","--property=MemoryMax=320M",
+                   "--property=TasksMax=64","--property=UMask=0077",
+                   "--property=NoNewPrivileges=true","--property=ProtectHome=true",
+                   "--property=ProtectSystem=strict","--property=PrivateTmp=true",
+                   "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"]
+            writable="/var/lib/bevans-infra-admin"
+            if operation in ("backend_restart","backend_deploy","backend_rollback"):
+                writable+=" /opt/bevans"
+            if operation=="mcp_update":
+                writable+=" /opt/bevans-infra-mcp"
+            if operation=="publisher_disable":
+                writable+=" /etc/bevans"
+            if operation in ("nginx_reload","tls_renew"):
+                writable+=" -/var/log/nginx -/var/lib/nginx"
+            if operation=="tls_renew":
+                writable+=" /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt"
+            props.append("--property=ReadWritePaths="+writable)
+            if operation not in ("tls_renew","backend_deploy"):
+                props+=["--property=IPAddressDeny=any","--property=IPAddressAllow=localhost"]
+            run(["/usr/bin/systemd-run","--no-block","--quiet",
+                 "--unit=bevans-infra-job-"+jid,*props,
+                 "/usr/bin/python3","-I",str(INSTALL/"admin_broker.py"),"--job",jid])
         except Exception:
             record.update(status="failed", error="job_start_failed", finished=int(time.time()))
             atomic_json(job_path(jid), record)
@@ -359,6 +386,9 @@ def apply_migration039(record):
             and proof["operation"] == "restore_check" and proof["status"] == "success"
             and proof["backup_id"] == backup["id"] and proof.get("evidence", {}).get("restored") is True
             and time.time() - backup["created"] <= 3600, "backup_or_restore_not_valid")
+    run(["/usr/bin/python3","-I","-c",
+         "import sys;sys.path.insert(0,'/opt/bevans-infra-admin');from pg14_backup import verify_bundle;verify_bundle(sys.argv[1])",
+         str(ROOT/"backups"/backup["id"])])
     metadata = read_json(ROOT / "backups" / backup["id"] / "metadata.json")
     require(metadata.get("database") == identity["db"], "backup_database_mismatch")
     require(migration_state(identity) == "absent", "migration_not_absent")
@@ -396,6 +426,10 @@ def run_job(jid):
     try:
         require(shutil.disk_usage(ROOT).free >= 7 * 1024**3, "disk_reserve")
         op = record["operation"]
+        if op in CRITICAL:
+            record["evidence"] = controlled().execute(broker_module(),record)
+            record["status"] = "success"
+            return
         require(available_memory() >= (384 if op == "restore_check" else 256) * 1024**2,
                 "memory_reserve")
         user = "postgres" if op in ("backup", "migration039") else "bevans-infra-restore"
@@ -446,6 +480,8 @@ def run_job(jid):
 def dispatch(op, args):
     require(type(op) is str and type(args) is dict, "invalid_request")
     if op == "service_status":
+        if not args:
+            return {name:service_status(name) for name in UNITS}
         keys(args, ["service"])
         return service_status(args["service"])
     if op == "infra_logs":
@@ -459,7 +495,7 @@ def dispatch(op, args):
         return tls_status()
     if op == "infra_nginx_test":
         keys(args, [])
-        return {"valid": run(["/usr/sbin/nginx", "-t", "-q"], check=False).returncode == 0}
+        return controlled().nginx_status(broker_module())
     if op == "infra_plan_read":
         keys(args, [])
         return plan_read()
@@ -480,6 +516,20 @@ def dispatch(op, args):
     if op == "infra_migration_039":
         keys(args, ["backup_id", "restore_job_id"])
         return submit_job("migration039", args["backup_id"], args["restore_job_id"])
+    if op == "infra_backend_deploy_status":
+        keys(args, [])
+        return controlled().backend_status(broker_module())
+    if op == "infra_mcp_update_status":
+        keys(args, [])
+        return controlled().mcp_status(broker_module())
+    if op == "infra_mcp_update_confirm":
+        keys(args, ["job_id","candidate_sha256"])
+        return controlled().confirm_mcp(broker_module(),args["job_id"],args["candidate_sha256"])
+    if op.startswith("infra_") and op[6:] in CRITICAL:
+        action=op[6:]
+        keys(args,["ticket","signature","source_base64"] if action=="mcp_update" else ["ticket","signature"])
+        authorization=controlled().validate_ticket(broker_module(),action,args["ticket"],args["signature"],args.get("source_base64"))
+        return submit_job(action,critical=authorization)
     if op == "infra_job_status":
         keys(args, ["job_id"])
         return job_status(args["job_id"])
@@ -498,14 +548,16 @@ def peer_allowed():
 def main():
     os.umask(0o077)
     require(os.geteuid() == 0, "root_broker_required")
-    if sys.argv[1:] == ["--initialize-policy"]:
+    if sys.argv[1:] in (["--initialize-policy"],["--initialize-policy","--authorize-039"]):
         identity = backend_identity()
         # Local root installer only. No request can create or change policy.
         value = {"database":identity["db"],"app_role":identity["role"],
-                 "runtime":identity["runtime"],"migration039_authorized":False}
+                 "runtime":identity["runtime"],"migration039_authorized":"--authorize-039" in sys.argv[1:]}
         if POLICY.exists():
             prior = read_json(POLICY)
             require(all(prior.get(k)==v for k,v in value.items() if k!="migration039_authorized"), "policy_identity_changed")
+            if value["migration039_authorized"] and not prior.get("migration039_authorized"):
+                atomic_json(POLICY,value)
         else:
             atomic_json(POLICY,value)
         print("DATABASE_POLICY_READY")

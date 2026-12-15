@@ -43,9 +43,42 @@ DEFINITIONS = {
     "infra_job_status": ("Consulta resultado persistido de job", {"job_id":ID}),
 }
 
+SIGNED_TICKET = {"type":"object","properties":{
+    "schemaVersion":{"type":"integer","const":1},
+    "action":{"type":"string"},
+    "parameters":{"type":"object"},
+    "expiresAt":{"type":"integer"},
+    "nonce":ID},
+    "required":["schemaVersion","action","parameters","expiresAt","nonce"],
+    "additionalProperties":False}
+SIGNED_ARGS = {"ticket":SIGNED_TICKET,"signature":{"type":"string","maxLength":2048}}
+for op,description in {
+    "nginx_reload":"Recarrega Nginx somente com ticket assinado e hash da configuração",
+    "tls_renew":"Renova certificado existente somente se devido e com ticket assinado",
+    "publisher_disable":"Desabilita publicação/retention com ticket assinado; nunca habilita",
+    "backend_restart":"Reinício controlado de unit Java verificada, com ticket assinado",
+    "backend_deploy":"Implanta JAR privado previamente preparado, CI aprovado e ticket assinado",
+    "backend_rollback":"Restaura JAR anterior sem rollback de schema, com ticket assinado",
+    "mcp_update":"Atualiza server.py não privilegiado com assinatura externa e rollback automático",
+}.items():
+    props=dict(SIGNED_ARGS)
+    if op=="mcp_update":
+        props["source_base64"]={"type":"string","maxLength":48000}
+    DEFINITIONS["infra_"+op]=(description,props)
+DEFINITIONS.update({
+    "infra_backend_deploy_status":("Confere identidade e hashes do backend gerenciado",{}),
+    "infra_mcp_update_status":("Confere hashes da unit e código MCP não privilegiado",{}),
+    "infra_mcp_update_confirm":("Confirma atualização MCP após chamada autenticada",
+        {"job_id":ID,"candidate_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}),
+})
+
 def tool_definitions():
-    return [{"name":name,"description":desc,"inputSchema":schema(props)}
+    result=[{"name":name,"description":desc,"inputSchema":schema(props)}
             for name,(desc,props) in DEFINITIONS.items()]
+    for tool in result:
+        if tool["name"]=="service_status":
+            tool["inputSchema"]["required"]=[]
+    return result
 
 def invoke(name, arguments, *, owner_authorized=False):
     if owner_authorized is not True:

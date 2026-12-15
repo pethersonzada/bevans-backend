@@ -32,12 +32,33 @@ operações em andamento. Não há SQL fornecido pelo cliente. Os estados de via
 não reconhecidos bloqueiam a aplicação. A política deve ser habilitada apenas na
 janela aprovada depois de conferir o schema real.
 
-Não estão implementados nesta revisão: restart/deploy/rollback
-do backend, reload/alteração do Nginx, renovação TLS, edição de configuração
-efetiva ou atualização do próprio MCP. A identidade da unit Java e o modo
-de inicialização precisam ser comprovados; a restauração deve ser validada antes
-da migration. Atualização futura do MCP deve ter assinatura de confiança
-externa, hash, teste de autenticação negativo/positivo e rollback, sem modificar
-broker, policy, sudoers, systemd ou a própria chave de confiança.
+Operações críticas implementadas mas bloqueadas sem chave pública RSA externa
+root-only (approval-public.pem): reload Nginx com hash da configuração, renovação
+de certificado Certbot existente sem force, desligamento do publicador por CAS,
+restart/deploy/rollback de backend gerenciado, atualização do server.py não
+privilegiado. Tickets têm ação/parâmetros exatos, expiração <=15 min, assinatura
+SHA-256 RSA e nonce consumido. Nenhum ticket pode editar units, sudoers, broker,
+chave de aprovação, policy ou abrir shell. Não criar a chave privada na VM.
+Não confundir chave de aprovação com Android/manifesto/transporte.
 
-Nenhum segredo no Git/saída. Nenhuma publicação Android autorizada por esta PR.
+Deploy só aceita JAR root-owned previamente preparado no caminho fixo, SHA-256
+aprovado, CI obrigatório da main verificado pela API pública e unit nonroot
+exata com NoNewPrivileges. Lock de viagens/excursões durante parada, health /health
+e retorno ao JAR anterior em falha. Não faz downgrade de schema. Se o backend
+não estiver gerenciado na unit/caminho conhecidos, para sem matar processo.
+Transferência privada do JAR a esse staging e adoção de serviço manual ainda
+precisam da identidade real; não instalar unit inventada.
+
+Self-update só substitui server.py não privilegiado de hash anterior exato por
+código assinado, com unit DynamicUser/NoNewPrivileges e hash da unit. Teste
+anônimo negativo antes/depois, confirmação positiva pelo owner em 90s e rollback
+em falha. O broker privilegiado não pode atualizar a si próprio ou ampliar
+permissões. A assinatura externa é a fronteira de confiança da atualização.
+Não habilitar antes de conferir o dispatcher Auth0 real e trust key. Testes
+sintéticos não comprovam funcionamento em produção.
+
+Edição arbitrária de arquivos/configuração, shell/SQL livre, alteração de Nginx,
+permissões e credenciais não são oferecidas. A integração do dispatcher e a
+ativação da unit/socket permanecem pendentes até a inspeção segura da fonte.
+A instalação inicial não ativa nada e conserva o MCP atual. Nenhuma publicação
+Android autorizada por esta PR.

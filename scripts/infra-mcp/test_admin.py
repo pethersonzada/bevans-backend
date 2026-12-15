@@ -81,6 +81,44 @@ class BrokerTests(unittest.TestCase):
                   "runtime":"ubuntu","migration039_authorized":False}):
             with self.assertRaisesRegex(b.Refused,"database_policy_mismatch"):
                 b.database_identity()
+    def test_critical_requires_independent_signature_and_no_raw_shell(self):
+        import controlled_ops as c
+        import time
+        ticket={"schemaVersion":1,"action":"backend_restart","parameters":{
+            "unitConfigSha256":"a"*64,"currentJarSha256":"b"*64},
+            "expiresAt":int(time.time())+60,"nonce":"c"*32}
+        with tempfile.TemporaryDirectory() as td, patch.object(b,"POLICY",Path(td)/"policy.json"):
+            import base64
+            sig=base64.b64encode(b"x"*256).decode()
+            with self.assertRaisesRegex(b.Refused,"approval_key_missing"):
+                c.validate_ticket(b,"backend_restart",ticket,sig)
+            with self.assertRaises(b.Refused):
+                c.validate_ticket(b,"backend_restart",{**ticket,"parameters":{
+                    **ticket["parameters"],"command":"id"}},sig)
+            with self.assertRaises(b.Refused):
+                c.validate_ticket(b,"backend_restart",{**ticket,"expiresAt":0},sig)
+        with self.assertRaises(b.Refused):
+            b.submit_job("backend_restart")
+    def test_signed_ticket_replay_and_tampering(self):
+        import controlled_ops as c, base64, subprocess, time
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            for d in ("staging","approvals","candidates"): (root/d).mkdir()
+            private=root/"private.pem"; public=root/"approval-public.pem"
+            subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048",
+                            "-out",str(private)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            subprocess.run(["openssl","pkey","-in",str(private),"-pubout","-out",str(public)],check=True)
+            ticket={"schemaVersion":1,"action":"nginx_reload","parameters":{"configSha256":"a"*64},
+                    "expiresAt":int(time.time())+60,"nonce":"b"*32}
+            signature=base64.b64encode(subprocess.check_output(["openssl","dgst","-sha256","-sign",
+                str(private)],input=c.canonical(ticket).encode())).decode()
+            with patch.object(b,"ROOT",root),patch.object(b,"POLICY",root/"policy.json"), \
+                 patch.object(b,"safe_file",lambda p:p):
+                with self.assertRaisesRegex(b.Refused,"signature_not_verified"):
+                    c.validate_ticket(b,"nginx_reload",{**ticket,"parameters":{"configSha256":"f"*64}},signature)
+                self.assertEqual(c.validate_ticket(b,"nginx_reload",ticket,signature)["parameters"],ticket["parameters"])
+                with self.assertRaisesRegex(b.Refused,"ticket_already_used"):
+                    c.validate_ticket(b,"nginx_reload",ticket,signature)
     def test_adapter_requires_owner(self):
         with patch.object(a.socket,"socket") as fake:
             self.assertEqual(a.invoke("infra_backup_create",{})["error"],
@@ -88,8 +126,8 @@ class BrokerTests(unittest.TestCase):
             fake.assert_not_called()
     def test_tool_schemas_match_operations(self):
         definitions=a.tool_definitions()
-        self.assertEqual(len(definitions),12)
-        self.assertEqual(len({x["name"] for x in definitions}),12)
+        self.assertEqual(len(definitions),22)
+        self.assertEqual(len({x["name"] for x in definitions}),22)
         for d in definitions:
             self.assertFalse(d["inputSchema"]["additionalProperties"])
             with self.assertRaises(b.Refused):

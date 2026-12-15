@@ -6,6 +6,11 @@ on:
       - 'scripts/ci/resolve-frontend.sh'
       - 'scripts/ci/test-resolve-frontend.sh'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
+      - 'src/test/java/com/bevans/service/NavigationCrossRepositoryCheck.java'
+      - 'src/main/java/com/bevans/**'
+      - 'src/main/resources/**'
+      - 'docs/migrations/**'
+      - 'pom.xml'
   workflow_dispatch:
     inputs:
       frontend_sha:
@@ -16,10 +21,11 @@ permissions:
   contents: read
 jobs:
   cross:
+    # Baselines históricos preservados; a terceira revisão é o merge oficial do monorepo.
     strategy:
       fail-fast: false
       matrix:
-        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","24f40321ccde75dc32a0936a4bc54e80de7bb2b1"]') }}
+        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","24f40321ccde75dc32a0936a4bc54e80de7bb2b1","2feec77449987cb9dfa539f86d12ed75f34a54b1"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

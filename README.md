@@ -8,7 +8,7 @@
 API REST do **BeVans**, responsável pelo domínio de transporte escolar/universitário: usuários, turmas, vínculos, confirmações, viagens, localização e operações de excursões. O serviço aplica regras de negócio e autorização no servidor e persiste dados em banco relacional.
 
 **Repositório:** [pethersonzada/bevans-backend](https://github.com/pethersonzada/bevans-backend)  
-**Integrações:** [Mobile](https://github.com/pethersonzada/bevans-frontend) · [WebApp](https://github.com/pethersonzada/bevans-webapp) · [Agente FAQ](https://github.com/pethersonzada/bevans-agente)
+**Integrações:** [Frontend Android e Web (monorepo)](https://github.com/pethersonzada/bevans-frontend) · [WebApp](https://github.com/pethersonzada/bevans-frontend/tree/main/apps/web) · [Agente FAQ](https://github.com/pethersonzada/bevans-agente)
 
 ## Stack
 

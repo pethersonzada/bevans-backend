@@ -6,16 +6,17 @@ umask 077
     echo "Usage: root bootstrap.sh EXPECTED_REVIEWED_COMMIT" >&2; exit 2; }
 src=$(cd "$(dirname "$0")/../.." && pwd -P)
 [[ $(git -C "$src" rev-parse HEAD) == "$1" ]]
-[[ -z $(git -C "$src" status --porcelain --untracked-files=no) ]]
+[[ -z $(git -C "$src" status --porcelain --untracked-files=all) ]]
 mcp=/opt/bevans-infra-mcp/server.py
 [[ -f "$mcp" && ! -L "$mcp" && $(stat -c '%u' "$mcp") == 0 ]] || {
     echo "MCP source identity requires review; no changes made" >&2; exit 1; }
 systemctl is-active --quiet bevans-infra-mcp.service
-python3 -m unittest discover -s "$src/scripts/infra-mcp" -p 'test_*.py'
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$src/scripts/infra-mcp" -p 'test_*.py'
 for path in /opt/bevans-infra-admin /var/lib/bevans-infra-admin /etc/bevans-infra-admin; do
     [[ ! -L "$path" ]]
     if [[ -e "$path" ]]; then
         [[ -d "$path" && $(stat -c '%u' "$path") == 0 ]]
+        [[ $((8#$(stat -c %a "$path") & 0022)) == 0 ]]
     fi
 done
 # Do not replace a running broker. Upgrades require reviewed installer.
@@ -34,6 +35,10 @@ for name in admin_broker.py admin_adapter.py; do
     install -o root -g root -m 0644 "$src/scripts/infra-mcp/$name" "/opt/bevans-infra-admin/$name"
 done
 install -o root -g root -m 0644 "$src/scripts/backup/pg14_backup.py" /opt/bevans-infra-admin/pg14_backup.py
+install -o root -g root -m 0644 "$src/docs/migrations/039-reserva-atualizacao.sql" /opt/bevans-infra-admin/039-reserva-atualizacao.sql
+if ! /usr/bin/python3 -I /opt/bevans-infra-admin/admin_broker.py --initialize-policy; then
+    echo "DATABASE_POLICY_UNVERIFIED; backup/migration remain blocked"
+fi
 for name in bevans-infra-admin.socket bevans-infra-admin@.service; do
     path="/etc/systemd/system/$name"
     if [[ -e "$path" || -L "$path" ]]; then

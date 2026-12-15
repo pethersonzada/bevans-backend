@@ -37,6 +37,9 @@ DEFINITIONS = {
     "infra_backup_create": ("Cria backup PostgreSQL local consistente em job rastreável", {}),
     "infra_backup_restore_check": ("Ensaia restauração isolada de backup existente",
                                    {"backup_id":ID}),
+    "infra_migration_status": ("Consulta estado da migration 039, sem alterar banco", {}),
+    "infra_migration_039": ("Aplica somente migration 039 com política local e backup restaurado",
+                            {"backup_id":ID,"restore_job_id":ID}),
     "infra_job_status": ("Consulta resultado persistido de job", {"job_id":ID}),
 }
 

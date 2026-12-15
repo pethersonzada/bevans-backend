@@ -70,6 +70,17 @@ class BrokerTests(unittest.TestCase):
             with self.assertRaises(b.Refused): b.job_path(x)
         with self.assertRaises(b.Refused): b.dispatch("infra_backup_create",{"database":"other"})
         with self.assertRaises(b.Refused): b.dispatch("infra_backup_restore_check",{"backup_id":"../x"})
+    def test_migration_requires_verified_policy(self):
+        with patch.object(b,"job_status",return_value={"operation":"backup","status":"success"}), \
+             patch.object(b,"database_identity",return_value=({},{"migration039_authorized":False})):
+            with self.assertRaisesRegex(b.Refused,"migration_not_authorized"):
+                b.submit_job("migration039","a"*32,"b"*32)
+    def test_database_policy_mismatch(self):
+        with patch.object(b,"backend_identity",return_value={"db":"another","role":"app","runtime":"ubuntu"}), \
+             patch.object(b,"read_json",return_value={"database":"bevans","app_role":"app",
+                  "runtime":"ubuntu","migration039_authorized":False}):
+            with self.assertRaisesRegex(b.Refused,"database_policy_mismatch"):
+                b.database_identity()
     def test_adapter_requires_owner(self):
         with patch.object(a.socket,"socket") as fake:
             self.assertEqual(a.invoke("infra_backup_create",{})["error"],
@@ -77,8 +88,8 @@ class BrokerTests(unittest.TestCase):
             fake.assert_not_called()
     def test_tool_schemas_match_operations(self):
         definitions=a.tool_definitions()
-        self.assertEqual(len(definitions),10)
-        self.assertEqual(len({x["name"] for x in definitions}),10)
+        self.assertEqual(len(definitions),12)
+        self.assertEqual(len({x["name"] for x in definitions}),12)
         for d in definitions:
             self.assertFalse(d["inputSchema"]["additionalProperties"])
             with self.assertRaises(b.Refused):

@@ -28,6 +28,9 @@ UNITS = {"nginx": "nginx.service", "postgresql": "postgresql.service",
          "mcp": "bevans-infra-mcp.service", "backend": "bevans-backend.service"}
 MAX_REQUEST = 65536
 MAX_RESPONSE = 65536
+MAX_BACKUPS = 3
+BACKUP_FILES = ("database.dump", "schema.sql", "counts.json", "roles.sql",
+                "tablespaces.json", "databases.json", "metadata.json", "toc.txt", "sha256.json")
 PLAN_FIELDS = {"frontendSha", "backendSha", "jarSha256", "versionCode", "channel"}
 HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -172,6 +175,30 @@ def backend_identity():
     return {"pid": pid, "runtime": pwd.getpwuid(uid).pw_name, "db": db, "role": role,
             "managed": managed, "flags": flags}
 
+def database_identity():
+    current = backend_identity()
+    policy = read_json(POLICY)
+    keys(policy, ["database", "app_role", "runtime", "migration039_authorized"])
+    require(current["db"] == policy["database"] and current["role"] == policy["app_role"]
+            and current["runtime"] == policy["runtime"], "database_policy_mismatch")
+    require(type(policy["migration039_authorized"]) is bool, "invalid_policy")
+    return current, policy
+
+def psql(identity, sql, *, timeout=20):
+    return run(["/usr/sbin/runuser", "-u", "postgres", "--",
+                "/usr/lib/postgresql/14/bin/psql", "-X", "-qAt", "-w",
+                "-h", "/var/run/postgresql", "-p", "5432", "-U", "postgres",
+                "-d", identity["db"], "-v", "ON_ERROR_STOP=1",
+                "-v", "app_role=" + identity["role"]],
+                input_text=sql, timeout=timeout).stdout.strip()
+
+def migration_state(identity):
+    raw = psql(identity, """SELECT
+        (to_regclass('public.reservas_atualizacao') IS NOT NULL)::int ||
+        (to_regclass('public.escritas_atualizacao') IS NOT NULL)::int;""")
+    require(raw in ("00", "01", "10", "11"), "migration_state_unverified")
+    return {"00":"absent", "11":"present", "01":"partial", "10":"partial"}[raw]
+
 def config_status():
     result = {"publisher": None}
     path = Path("/etc/bevans/update-publish.json")
@@ -239,14 +266,27 @@ def job_status(jid):
     return {k: result[k] for k in ("id", "operation", "status", "created", "finished",
                                   "backup_id", "error", "evidence") if k in result}
 
-def submit_job(operation, backup_id=None):
-    require(operation in ("backup", "restore_check"), "job_not_allowed")
-    if operation == "restore_check":
+def submit_job(operation, backup_id=None, restore_job_id=None):
+    require(operation in ("backup", "restore_check", "migration039"), "job_not_allowed")
+    if operation in ("restore_check", "migration039"):
         require(type(backup_id) is str and JOB_ID.fullmatch(backup_id), "invalid_backup_id")
         require(job_status(backup_id)["operation"] == "backup" and
                 job_status(backup_id)["status"] == "success", "backup_not_complete")
     else:
         require(backup_id is None, "unexpected_backup_id")
+    if operation == "migration039":
+        identity, policy = database_identity()
+        require(policy["migration039_authorized"] is True, "migration_not_authorized")
+        require(type(restore_job_id) is str and JOB_ID.fullmatch(restore_job_id),
+                "invalid_restore_job_id")
+        proof = job_status(restore_job_id)
+        require(proof["operation"] == "restore_check" and proof["status"] == "success"
+                and proof["backup_id"] == backup_id
+                and proof.get("evidence", {}).get("restored") is True, "restore_not_proven")
+        require(time.time() - job_status(backup_id)["created"] <= 3600, "backup_too_old")
+        require(migration_state(identity) == "absent", "migration_not_absent")
+    else:
+        require(restore_job_id is None, "unexpected_restore_job_id")
     with (ROOT / "submit.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for p in (ROOT / "jobs").glob("*.json"):
@@ -259,9 +299,13 @@ def submit_job(operation, backup_id=None):
                 old.update(status="interrupted", finished=int(time.time()))
                 atomic_json(p, old)
         require(len(list((ROOT / "jobs").glob("*.json"))) < 256, "job_ledger_full")
+        if operation == "backup":
+            require(len(list((ROOT / "backups").iterdir())) < MAX_BACKUPS, "backup_retention_required")
+            database_identity()
         jid = uuid.uuid4().hex
         record = {"id": jid, "operation": operation, "status": "queued",
-                  "created": int(time.time()), "backup_id": backup_id}
+                  "created": int(time.time()), "backup_id": backup_id,
+                  "restore_job_id": restore_job_id}
         atomic_json(job_path(jid), record)
         try:
             run(["/usr/bin/systemd-run", "--no-block", "--quiet",
@@ -276,17 +320,66 @@ def submit_job(operation, backup_id=None):
         return job_status(jid)
 
 def transfer_tree(src, dst, user):
-    # Source is a known backup produced locally, no symlinks/devices/hardlinks.
-    require(src.is_dir() and not src.is_symlink(), "unsafe_backup")
-    for p in src.rglob("*"):
-        st = p.lstat()
-        require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "unsafe_backup_entry")
-    shutil.copytree(src, dst)
-    uid = pwd.getpwnam(user).pw_uid
-    gid = pwd.getpwnam(user).pw_gid
-    for p in [dst, *dst.iterdir()]:
-        os.chown(p, uid, gid)
-        os.chmod(p, 0o700 if p.is_dir() else 0o600)
+    # Flat, exact manifest set. Open every entry with O_NOFOLLOW, then inspect
+    # the same descriptor, not a path checked before a copy.
+    source_fd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        require(set(os.listdir(source_fd)) == set(BACKUP_FILES), "backup_file_set")
+        dst.mkdir(mode=0o700)
+        uid = pwd.getpwnam(user).pw_uid
+        gid = pwd.getpwnam(user).pw_gid
+        for name in BACKUP_FILES:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source_fd)
+            with os.fdopen(fd, "rb") as inp:
+                st = os.fstat(inp.fileno())
+                require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "unsafe_backup_entry")
+                require(shutil.disk_usage(ROOT).free >= st.st_size + 5 * 1024**3, "disk_reserve")
+                out = dst / name
+                with out.open("xb") as target:
+                    shutil.copyfileobj(inp, target, 1024 * 1024)
+                    target.flush()
+                    os.fsync(target.fileno())
+                os.chown(out, uid, gid)
+                os.chmod(out, 0o600)
+        os.chown(dst, uid, gid)
+    finally:
+        os.close(source_fd)
+
+def apply_migration039(record):
+    identity, policy = database_identity()
+    require(policy["migration039_authorized"] is True, "migration_not_authorized")
+    backup = job_status(record["backup_id"])
+    proof = job_status(record["restore_job_id"])
+    require(backup["operation"] == "backup" and backup["status"] == "success"
+            and proof["operation"] == "restore_check" and proof["status"] == "success"
+            and proof["backup_id"] == backup["id"] and proof.get("evidence", {}).get("restored") is True
+            and time.time() - backup["created"] <= 3600, "backup_or_restore_not_valid")
+    metadata = read_json(ROOT / "backups" / backup["id"] / "metadata.json")
+    require(metadata.get("database") == identity["db"], "backup_database_mismatch")
+    require(migration_state(identity) == "absent", "migration_not_absent")
+    # Only this pinned additive migration; never caller-supplied SQL. Apply the
+    # grants inside the same transaction, with a short lock/statement timeout.
+    migration = safe_file(INSTALL / "039-reserva-atualizacao.sql").read_text()
+    require(migration.count("BEGIN;") == 1 and migration.count("COMMIT;") == 1
+            and migration.rstrip().endswith("COMMIT;"), "migration_file_invalid")
+    migration = migration.replace("BEGIN;", """BEGIN;
+SET LOCAL search_path TO public;
+SET LOCAL lock_timeout='3s';
+SET LOCAL statement_timeout='20s';
+-- Lock only the referenced parent; no active trip may exist at execution.
+LOCK TABLE public.viagem, public.execucoes_excursao IN SHARE MODE;
+DO $guard$
+BEGIN
+ IF EXISTS (SELECT 1 FROM public.viagem WHERE status NOT IN ('FINALIZADA','CANCELADA','CONCLUIDA'))
+ OR EXISTS (SELECT 1 FROM public.execucoes_excursao WHERE estado <> 'FINALIZADA')
+ THEN RAISE EXCEPTION 'operacao_ativa_ou_estado_desconhecido'; END IF;
+END $guard$;""", 1)
+    migration = migration.replace("COMMIT;", """GRANT SELECT, INSERT, UPDATE, DELETE ON
+    public.reservas_atualizacao, public.escritas_atualizacao TO :"app_role";
+COMMIT;""", 1)
+    psql(identity, migration, timeout=30)
+    require(migration_state(identity) == "present", "migration_not_verified")
+    return {"migration":"039","tables_present":True,"distribution_unchanged":True}
 
 def run_job(jid):
     p = job_path(jid)
@@ -300,14 +393,14 @@ def run_job(jid):
         op = record["operation"]
         require(available_memory() >= (384 if op == "restore_check" else 256) * 1024**2,
                 "memory_reserve")
-        user = "postgres" if op == "backup" else "bevans-infra-restore"
+        user = "postgres" if op in ("backup", "migration039") else "bevans-infra-restore"
         pw = pwd.getpwnam(user)
         work.mkdir(mode=0o700)
         os.chown(work, pw.pw_uid, pw.pw_gid)
         helper = str(INSTALL / "pg14_backup.py")
         common = ["/usr/sbin/runuser", "-u", user, "--", "/usr/bin/python3", "-I", helper]
         if op == "backup":
-            ident = backend_identity()
+            ident, _ = database_identity()
             run(common + ["backup", "--socket", "/var/run/postgresql", "--port", "5432",
                 "--user", "postgres", "--database", ident["db"], "--out", str(work / "bundle")],
                 timeout=780)
@@ -318,6 +411,8 @@ def run_job(jid):
                  "import sys;sys.path.insert(0,'/opt/bevans-infra-admin');"
                  "from pg14_backup import verify_bundle;verify_bundle(sys.argv[1])", str(dst)])
             record["evidence"] = {"manifest_verified": True, "restore_proven": False}
+        elif op == "migration039":
+            record["evidence"] = apply_migration039(record)
         elif op == "restore_check":
             src = ROOT / "backups" / record["backup_id"]
             transfer_tree(src, work / "bundle", user)
@@ -372,6 +467,14 @@ def dispatch(op, args):
     if op == "infra_backup_restore_check":
         keys(args, ["backup_id"])
         return submit_job("restore_check", args["backup_id"])
+    if op == "infra_migration_status":
+        keys(args, [])
+        identity, policy = database_identity()
+        return {"migration":"039","state":migration_state(identity),
+                "authorized":policy["migration039_authorized"]}
+    if op == "infra_migration_039":
+        keys(args, ["backup_id", "restore_job_id"])
+        return submit_job("migration039", args["backup_id"], args["restore_job_id"])
     if op == "infra_job_status":
         keys(args, ["job_id"])
         return job_status(args["job_id"])
@@ -390,6 +493,18 @@ def peer_allowed():
 def main():
     os.umask(0o077)
     require(os.geteuid() == 0, "root_broker_required")
+    if sys.argv[1:] == ["--initialize-policy"]:
+        identity = backend_identity()
+        # Local root installer only. No request can create or change policy.
+        value = {"database":identity["db"],"app_role":identity["role"],
+                 "runtime":identity["runtime"],"migration039_authorized":False}
+        if POLICY.exists():
+            prior = read_json(POLICY)
+            require(all(prior.get(k)==v for k,v in value.items() if k!="migration039_authorized"), "policy_identity_changed")
+        else:
+            atomic_json(POLICY,value)
+        print("DATABASE_POLICY_READY")
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--job":
         run_job(sys.argv[2])
         return

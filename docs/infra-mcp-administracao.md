@@ -25,8 +25,14 @@ sem retorno de dados do banco; reserva de disco e memória obrigatórias.
 A memória de ensaio exigida é 384 MiB disponíveis; a VM não deve sofrer OOM
 para cumprir uma etapa. Retenção automática de backups não foi habilitada.
 
-Não confundir plano de deploy com autorização ou implantação. Não estão
-implementados nesta revisão: aplicação da migration 039, restart/deploy/rollback
+Não confundir plano de deploy com autorização ou implantação. Migration 039 tem operação específica implementada, desligada por padrão na
+política root-only. Exige identidade de banco fixada, backup recente e prova de
+restauração correspondente, ausência das duas tabelas e guarda transacional de
+operações em andamento. Não há SQL fornecido pelo cliente. Os estados de viagem
+não reconhecidos bloqueiam a aplicação. A política deve ser habilitada apenas na
+janela aprovada depois de conferir o schema real.
+
+Não estão implementados nesta revisão: restart/deploy/rollback
 do backend, reload/alteração do Nginx, renovação TLS, edição de configuração
 efetiva ou atualização do próprio MCP. A identidade da unit Java e o modo
 de inicialização precisam ser comprovados; a restauração deve ser validada antes

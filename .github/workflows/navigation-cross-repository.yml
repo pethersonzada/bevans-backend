@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/navigation-cross-repository.yml'
+      - 'scripts/ci/resolve-frontend.sh'
+      - 'scripts/ci/test-resolve-frontend.sh'
       - 'src/test/java/com/bevans/service/NavigationDirectionsPostgresIT.java'
   workflow_dispatch:
     inputs:
@@ -14,47 +16,60 @@ permissions:
   contents: read
 jobs:
   cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend_sha: ${{ fromJSON(inputs.frontend_sha && '["manual"]' || '["f2c9d002bfa05d1e08924a89c67c11fc8f1152da","24f40321ccde75dc32a0936a4bc54e80de7bb2b1"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Validar revisão explícita
         env:
-          FRONTEND_SHA: ${{ inputs.frontend_sha || '1a0590b304bd8fad83feebadfde55d90abba870a' }}
+          FRONTEND_SHA: ${{ inputs.frontend_sha || matrix.frontend_sha }}
         run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: pethersonzada/bevans-frontend
-          ref: ${{ inputs.frontend_sha || '1a0590b304bd8fad83feebadfde55d90abba870a' }}
+          ref: ${{ inputs.frontend_sha || matrix.frontend_sha }}
           path: frontend-validation
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Testar resolvedor com fixtures locais
+        run: bash scripts/ci/test-resolve-frontend.sh
+      - name: Identificar diretório e verificar revisão
+        id: layout
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha || matrix.frontend_sha }}
+        run: |
+          dir=$(bash scripts/ci/resolve-frontend.sh "$GITHUB_WORKSPACE/frontend-validation" "$FRONTEND_SHA")
+          printf 'dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
+          echo "Frontend: $FRONTEND_SHA; layout: $dir"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Frontend sintético (sem credenciais)
-        working-directory: frontend-validation
+        working-directory: ${{ steps.layout.outputs.dir }}
         run: npm ci --ignore-scripts
       - name: Controller, gateway, PostgreSQL e tela com mesmo contrato
         env:
-          BEVANS_FRONTEND_DIR: ${{ github.workspace }}/frontend-validation
+          BEVANS_FRONTEND_DIR: ${{ steps.layout.outputs.dir }}
           HIBERNATE_DDL_AUTO: validate
           BEVANS_CROSS_METRICS: ${{ runner.temp }}/bevans-cross-metrics.json
         run: mvn --batch-mode --no-transfer-progress -Ppostgres-validation -Dtest=NavigationCrossRepositoryCheck#contratoRealComFrontend test
-
       - name: Evidência quantitativa sem dados pessoais
         run: |
           echo "Backend: $(git rev-parse HEAD)"
           echo "Frontend: $(git -C frontend-validation rev-parse HEAD)"
           cat "$RUNNER_TEMP/bevans-cross-metrics.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: bevans-cross-metrics
+          name: bevans-cross-metrics-${{ inputs.frontend_sha || matrix.frontend_sha }}
           path: ${{ runner.temp }}/bevans-cross-metrics.json
           if-no-files-found: error

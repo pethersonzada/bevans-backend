@@ -6,9 +6,9 @@ import com.bevans.service.GeocodingService;
 import com.bevans.service.TurmaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TurmaCadastroIntegrationTest {
     @Autowired TestEntityManager em;
     @Autowired TurmaService service;
-    @MockBean GeocodingService geocoding;
+    @MockitoBean GeocodingService geocoding;
 
     @Test void rascunhoSalvaPercursoEmDuasEtapasEPreservadoAposReabrir() {
         Usuario motorista = new Usuario();

@@ -10,7 +10,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import com.bevans.model.AlunoTurma;
-import com.bevans.model.Endereco;
 import com.bevans.model.Turma;
 import com.bevans.model.Usuario;
 import com.bevans.repository.AlunoTurmaRepository;

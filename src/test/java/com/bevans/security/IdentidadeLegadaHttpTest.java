@@ -4,7 +4,7 @@ import com.google.firebase.auth.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import java.util.*;
 import static org.mockito.Mockito.*;
@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(AuthController.class) @Import({SecurityConfig.class,AccessPolicy.class,com.bevans.service.AutenticacaoPerfilService.class})
 class IdentidadeLegadaHttpTest extends BaseAutorizacaoHttpTest {
-    @org.springframework.boot.test.mock.mockito.MockBean jakarta.persistence.EntityManager em;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean jakarta.persistence.EntityManager em;
     @ParameterizedTest
     @CsvSource({
         "CERTIFICATE_FETCH_FAILED, UNKNOWN, 503",

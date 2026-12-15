@@ -28,7 +28,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Exercita o endpoint e os serviços reais, com PostgreSQL descartável e apenas HTTP Mapbox simulado. */
 @Testcontainers
 class NavigationDirectionsPostgresIT extends OperacaoIntegrationTest {
-    @Container static final PostgreSQLContainer<?> PG=new PostgreSQLContainer<>("postgres:16");
+    @Container static final PostgreSQLContainer PG=new PostgreSQLContainer("postgres:16");
     @DynamicPropertySource static void postgres(DynamicPropertyRegistry r)throws Exception{
         String url=PG.getJdbcUrl();
         try(var c=DriverManager.getConnection(url,PG.getUsername(),PG.getPassword())){

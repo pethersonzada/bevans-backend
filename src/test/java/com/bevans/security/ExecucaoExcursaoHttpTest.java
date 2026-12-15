@@ -2,15 +2,15 @@ package com.bevans.security;
 import com.bevans.controller.ExecucaoExcursaoController;
 import com.bevans.service.ExecucaoExcursaoService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(controllers=ExecucaoExcursaoController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class ExecucaoExcursaoHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean ExecucaoExcursaoService service;
+    @MockitoBean ExecucaoExcursaoService service;
     @Test void conflitoMantemMensagemLegadaEAcrescentaCodigoAcionavel() throws Exception {
         identidade("motorista",usuario(1,"MOTORISTA"));
         when(service.iniciar(eq(1L),eq("motorista"),eq("IDA"),anyBoolean())).thenThrow(new com.bevans.exception.ConflitoOperacionalException("ESTADO_INVALIDO","Publique a excursão antes de iniciar."));

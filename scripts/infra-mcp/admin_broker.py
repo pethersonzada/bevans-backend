@@ -194,8 +194,8 @@ def psql(identity, sql, *, timeout=20):
 
 def migration_state(identity):
     raw = psql(identity, """SELECT
-        (to_regclass('public.reservas_atualizacao') IS NOT NULL)::int ||
-        (to_regclass('public.escritas_atualizacao') IS NOT NULL)::int;""")
+        (to_regclass('public.reservas_atualizacao') IS NOT NULL)::int::text ||
+        (to_regclass('public.escritas_atualizacao') IS NOT NULL)::int::text;""")
     require(raw in ("00", "01", "10", "11"), "migration_state_unverified")
     return {"00":"absent", "11":"present", "01":"partial", "10":"partial"}[raw]
 
@@ -312,6 +312,11 @@ def submit_job(operation, backup_id=None, restore_job_id=None):
                  "--unit=bevans-infra-job-" + jid,
                  "--property=RuntimeMaxSec=900", "--property=MemoryMax=320M",
                  "--property=TasksMax=64", "--property=UMask=0077",
+                 "--property=NoNewPrivileges=true", "--property=ProtectHome=true",
+                 "--property=ProtectSystem=strict", "--property=PrivateTmp=true",
+                 "--property=ReadWritePaths=/var/lib/bevans-infra-admin",
+                 "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+                 "--property=IPAddressDeny=any", "--property=IPAddressAllow=localhost",
                  "/usr/bin/python3", "-I", str(INSTALL / "admin_broker.py"), "--job", jid])
         except Exception:
             record.update(status="failed", error="job_start_failed", finished=int(time.time()))
@@ -371,7 +376,7 @@ LOCK TABLE public.viagem, public.execucoes_excursao IN SHARE MODE;
 DO $guard$
 BEGIN
  IF EXISTS (SELECT 1 FROM public.viagem WHERE status NOT IN ('FINALIZADA','CANCELADA','CONCLUIDA'))
- OR EXISTS (SELECT 1 FROM public.execucoes_excursao WHERE estado <> 'FINALIZADA')
+ OR EXISTS (SELECT 1 FROM public.execucoes_excursao WHERE estado NOT IN ('FINALIZADA','CANCELADA'))
  THEN RAISE EXCEPTION 'operacao_ativa_ou_estado_desconhecido'; END IF;
 END $guard$;""", 1)
     migration = migration.replace("COMMIT;", """GRANT SELECT, INSERT, UPDATE, DELETE ON

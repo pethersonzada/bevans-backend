@@ -1,0 +1,31 @@
+name: PostgreSQL 14 backup e restauracao
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pg14-backup:
+    name: PostgreSQL 14 - backup e restauracao descartavel
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Instalar ferramentas PostgreSQL 14 do Ubuntu no runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-14 postgresql-client-14
+      - name: Testar backup, restauracao e adulteracao com dados ficticios
+        run: |
+          python3 -m py_compile scripts/backup/pg14_backup.py
+          python3 scripts/backup/pg14_backup.py fixture --scratch /tmp
+      - name: Inventariar migrations versionadas sem executar SQL
+        run: |
+          bash scripts/ci/inventario_migrations.sh > "$RUNNER_TEMP/migrations.sha256"
+          sha256sum --strict --check "$RUNNER_TEMP/migrations.sha256"

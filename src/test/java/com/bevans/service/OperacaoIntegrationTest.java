@@ -24,7 +24,7 @@ class OperacaoIntegrationTest {
     }
     @TestConfiguration static class Tempo {@Bean @Primary Clock testeClock(){return new Relogio();}}
     @org.junit.jupiter.api.BeforeEach void reiniciarRelogio(){((Relogio)clock).agora=((Relogio)clock).inicial;}
-    @org.springframework.boot.test.mock.mockito.SpyBean MatrizViariaMapbox matrizViaria;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean MatrizViariaMapbox matrizViaria;
     @Autowired OperacaoService service;@Autowired ViagemService viagens;@Autowired ViagemRepository viagemRepo;
     @Autowired UsuarioRepository usuarios;@Autowired TurmaRepository turmas;@Autowired AlunoTurmaRepository vinculos;
     @Autowired EnderecoRepository enderecos;@Autowired PresencaRepository presencas;@Autowired Clock clock;
@@ -44,7 +44,7 @@ class OperacaoIntegrationTest {
     @Autowired PosicaoExcursaoService gpsExcursao;@Autowired PosicaoExecucaoExcursaoRepository posicoesExcursao;
     @Autowired CredencialInscricaoExcursaoRepository credenciaisInscricao;
     @Autowired TelemetriaViagemRepository telemetrias;
-    @org.springframework.boot.test.mock.mockito.SpyBean PosicaoStreamService streams;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean PosicaoStreamService streams;
     @Autowired PosicaoViagemService gpsViagem;@Autowired ContextoProximidadeService contextoProximidade;
     @Autowired CancelamentoViagemService cancelamentoViagem;@Autowired TurmaService turmaService;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;

@@ -4,7 +4,7 @@ import com.bevans.controller.TurmaController;
 import com.bevans.dto.VagasTurmaDTO;
 import com.bevans.exception.CapacidadeException;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import static org.mockito.Mockito.*;

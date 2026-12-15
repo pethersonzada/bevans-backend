@@ -2,15 +2,15 @@ package com.bevans.security;
 import com.bevans.controller.ResponsavelController;
 import com.bevans.service.ResponsavelService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @WebMvcTest(ResponsavelController.class) @Import({SecurityConfig.class,AccessPolicy.class})
 class ResponsavelHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean ResponsavelService service;
+    @MockitoBean ResponsavelService service;
     @Test void exigeFirebaseEIgnoraAtorEProvaForjadosNoBody()throws Exception{
         mvc.perform(post("/responsaveis/convites")).andExpect(status().isUnauthorized());
         mvc.perform(get("/responsaveis/vinculos/1/localizacao?viagemId=2").header("X-Inscricao","token")).andExpect(status().isUnauthorized());

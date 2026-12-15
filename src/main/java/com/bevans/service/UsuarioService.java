@@ -7,7 +7,6 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.google.firebase.auth.FirebaseAuth;
 import com.bevans.exception.RecursoNaoEncontradoException;
 import com.bevans.model.Usuario;
 import com.bevans.repository.PresencaRepository;

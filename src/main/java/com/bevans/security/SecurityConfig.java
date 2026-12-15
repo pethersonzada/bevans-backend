@@ -5,7 +5,6 @@ import java.util.Arrays;
 import org.springframework.context.annotation.Bean;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -82,7 +81,8 @@ public class SecurityConfig {
             org.springframework.core.env.Environment ambiente,
             @org.springframework.beans.factory.annotation.Value("${springdoc.api-docs.enabled:false}")boolean documentacao,
             @org.springframework.beans.factory.annotation.Value("${app.proxy.trusted-ips:}") String trustedProxyIps,
-            org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos) throws Exception {
+            org.springframework.beans.factory.ObjectProvider<EscopoLimiteConvite> escopos,
+            org.springframework.beans.factory.ObjectProvider<com.bevans.service.ReservaAtualizacaoService> reservas) throws Exception {
         boolean docsPublicos=documentacao&&ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))
                 &&!ambiente.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
         http.headers(h -> h.cacheControl(c -> c.disable())
@@ -90,7 +90,7 @@ public class SecurityConfig {
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Cache-Control","no-store"))
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Pragma","no-cache"))
                 .addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Expires","0"))
-                .withObjectPostProcessor(new org.springframework.security.config.annotation.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
+                .withObjectPostProcessor(new org.springframework.security.config.ObjectPostProcessor<org.springframework.security.web.header.HeaderWriterFilter>() {
                 @Override public <O extends org.springframework.security.web.header.HeaderWriterFilter> O postProcess(O filter) {
                     // CVE-2026-22732: mitigação oficial enquanto a plataforma é atualizada.
                     filter.setShouldWriteHeadersEagerly(true);return filter;
@@ -139,6 +139,8 @@ public class SecurityConfig {
                     .map(String::trim).filter(s -> !s.isBlank())
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()), escopos.getIfAvailable()),
                 FirebaseAuthenticationFilter.class);
+        var reserva=reservas.getIfAvailable();
+        if(reserva!=null)http.addFilterAfter(new ReservaAtualizacaoFilter(reserva),LimiteIdentidadeFilter.class);
         return http.build();
     }
 }

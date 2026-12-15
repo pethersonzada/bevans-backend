@@ -4,8 +4,8 @@ import com.bevans.model.*;
 import com.bevans.repository.RotaPublicaRepository;
 import com.bevans.service.RotaPublicaService;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import java.util.Optional;
 import static org.mockito.Mockito.*;
@@ -15,9 +15,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers=RotaPublicaController.class)
 @Import({SecurityConfig.class,AccessPolicy.class,RotaPublicaAccess.class})
 class RotaPublicaHttpTest extends BaseAutorizacaoHttpTest {
-    @MockBean RotaPublicaRepository publicas;
-    @MockBean RotaPublicaService service;
-    @MockBean com.bevans.service.FavoritoService favoritos;
+    @MockitoBean RotaPublicaRepository publicas;
+    @MockitoBean RotaPublicaService service;
+    @MockitoBean com.bevans.service.FavoritoService favoritos;
     private void rota(boolean publicada) {
         RotaPublica r=new RotaPublica();r.setId(9L);r.setTurma(turma(7,usuario(1,"MOTORISTA")));r.setPublicada(publicada);r.setAtiva(true);
         when(publicas.findById(9L)).thenReturn(Optional.of(r));

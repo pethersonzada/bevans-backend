@@ -1,9 +1,8 @@
 package com.bevans.security;
 
 import com.bevans.controller.RotaController;
-import com.bevans.model.Usuario;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 
 import static org.mockito.Mockito.*;

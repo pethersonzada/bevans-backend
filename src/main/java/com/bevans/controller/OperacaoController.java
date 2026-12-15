@@ -60,6 +60,18 @@ public class OperacaoController {
     public ResponseEntity<OperacaoDTO.Snapshot> concluirParada(@PathVariable Long ref,@RequestBody OperacaoDTO.ConclusaoParadaRequest pedido){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.concluirParada(ref,access.uid(),pedido));
     }
+    @GetMapping("/EXCURSAO/{ref}/progresso") public ResponseEntity<OperacaoService.ProgressoExcursao> progressoExcursao(@PathVariable Long ref){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.progressoExcursao(ref,access.uid()));
+    }
+    @PutMapping("/EXCURSAO/{ref}/paradas/conclusao") public ResponseEntity<OperacaoService.ProgressoExcursao> concluirExcursao(@PathVariable Long ref,@RequestBody OperacaoService.ConclusaoExcursao pedido){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.concluirParadaExcursao(ref,access.uid(),pedido));
+    }
+    @GetMapping("/EXCURSAO/inscricao/{inscricaoId}/minhas") public ResponseEntity<List<OperacaoService.ExecucaoIndividual>> minhasExecucoesExcursao(@PathVariable Long inscricaoId){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.minhasExecucoesExcursao(inscricaoId,access.uid()));
+    }
+    @GetMapping("/EXCURSAO/{ref}/minha") public OperacaoDTO.Registro minhaExcursao(@PathVariable Long ref){return service.minhaExcursao(ref,access.uid());}
+    @GetMapping("/EXCURSAO/{ref}/minha/historico") public List<OperacaoDTO.Evento> historicoMinhaExcursao(@PathVariable Long ref){return service.historicoMinhaExcursao(ref,access.uid());}
+    @PutMapping("/EXCURSAO/{ref}/minha/estado") public OperacaoDTO.Registro alterarMinhaExcursao(@PathVariable Long ref,@RequestBody OperacaoDTO.Alteracao d){return service.alterarMinhaExcursao(ref,access.uid(),d);}
     @GetMapping("/VIAGEM/{ref}/snapshot") public ResponseEntity<OperacaoDTO.Snapshot> snapshot(@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.snapshotViagem(ref,access.uid()));}
     @GetMapping("/VIAGEM/{ref}/roteiro") public ResponseEntity<List<com.bevans.dto.PontoColetaPrivadaDTO>> roteiro(@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.roteiroViagem(ref,access.uid()));}
     @GetMapping("/{tipo}/{ref}") public ResponseEntity<OperacaoDTO> painel(@PathVariable TipoOperacao tipo,@PathVariable Long ref){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.painel(tipo,ref,access.uid()));}

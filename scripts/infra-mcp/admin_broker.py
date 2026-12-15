@@ -165,9 +165,13 @@ def backend_identity():
     require(not any(x.startswith((b"--spring.datasource.", b"-Dspring.datasource."))
                     for x in args), "datasource_override")
     require(not env.get("SPRING_APPLICATION_JSON"), "spring_json_override")
+    require(not env.get("SPRING_CONFIG_LOCATION") and not env.get("SPRING_CONFIG_ADDITIONAL_LOCATION"),
+            "spring_external_config_unverified")
     require(not any("spring.datasource" in env.get(x, "") for x in
                     ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")),
             "datasource_override")
+    require(not (env.get("SPRING_DATASOURCE_URL") and env.get("DATABASE_URL") and
+                 env["SPRING_DATASOURCE_URL"] != env["DATABASE_URL"]), "datasource_override")
     url = env.get("SPRING_DATASOURCE_URL") or env.get("DATABASE_URL", "")
     require(url.startswith("jdbc:postgresql://"), "datasource_not_local_jdbc")
     parsed = urllib.parse.urlsplit(url[5:])
@@ -175,6 +179,7 @@ def backend_identity():
     role = env.get("SPRING_DATASOURCE_USERNAME") or env.get("DATABASE_USERNAME", "")
     require(parsed.hostname in ("127.0.0.1", "localhost", "::1") and
             parsed.port in (None, 5432) and not parsed.username and not parsed.password and
+            not parsed.query and not parsed.fragment and
             PG_IDENT.fullmatch(db) and db not in ("postgres", "template0", "template1") and
             PG_IDENT.fullmatch(role) and role != "postgres", "database_identity_unverified")
     cgroup = (proc / "cgroup").read_text()
@@ -306,6 +311,7 @@ def submit_job(operation, backup_id=None, restore_job_id=None, critical=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         for p in (ROOT / "jobs").glob("*.json"):
             old = read_json(p)
+            require(not old.get("recovery"), "previous_recovery_required")
             if old["status"] in ("queued", "running", "waiting_confirmation"):
                 state = run(["/usr/bin/systemctl", "is-active",
                     "bevans-infra-job-" + old["id"] + ".service"], check=False)
@@ -340,6 +346,9 @@ def submit_job(operation, backup_id=None, restore_job_id=None, critical=None):
             if operation=="tls_renew":
                 writable+=" /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt"
             props.append("--property=ReadWritePaths="+writable)
+            if operation in ("backend_restart","backend_deploy","backend_rollback","mcp_update"):
+                props.append("--property=ExecStopPost=/usr/bin/python3 -I "+
+                             str(INSTALL/"admin_broker.py")+" --recover-job "+jid)
             if operation not in ("tls_renew","backend_deploy"):
                 props+=["--property=IPAddressDeny=any","--property=IPAddressAllow=localhost"]
             run(["/usr/bin/systemd-run","--no-block","--quiet",
@@ -388,7 +397,7 @@ def apply_migration039(record):
             and time.time() - backup["created"] <= 3600, "backup_or_restore_not_valid")
     run(["/usr/bin/python3","-I","-c",
          "import sys;sys.path.insert(0,'/opt/bevans-infra-admin');from pg14_backup import verify_bundle;verify_bundle(sys.argv[1])",
-         str(ROOT/"backups"/backup["id"])])
+         str(ROOT/"backups"/backup["id"])],timeout=90)
     metadata = read_json(ROOT / "backups" / backup["id"] / "metadata.json")
     require(metadata.get("database") == identity["db"], "backup_database_mismatch")
     require(migration_state(identity) == "absent", "migration_not_absent")
@@ -561,6 +570,16 @@ def main():
         else:
             atomic_json(POLICY,value)
         print("DATABASE_POLICY_READY")
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--recover-job":
+        record = read_json(job_path(sys.argv[2]))
+        if record.get("recovery"):
+            try:
+                controlled().recover(broker_module(),record)
+                record.update(status="failed",error="interrupted_rolled_back",finished=int(time.time()))
+            except Exception:
+                record.update(status="failed",error="recovery_required",finished=int(time.time()))
+            atomic_json(job_path(sys.argv[2]),record)
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--job":
         run_job(sys.argv[2])

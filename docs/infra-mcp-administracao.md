@@ -44,7 +44,11 @@ Não confundir chave de aprovação com Android/manifesto/transporte.
 Deploy só aceita JAR root-owned previamente preparado no caminho fixo, SHA-256
 aprovado, CI obrigatório da main verificado pela API pública e unit nonroot
 exata com NoNewPrivileges. Lock de viagens/excursões durante parada, health /health
-e retorno ao JAR anterior em falha. Não faz downgrade de schema. Se o backend
+e retorno ao JAR anterior em falha. O marker durável e ExecStopPost tentam
+recuperar a versão anterior se o worker for interrompido; qualquer marker residual
+bloqueia novos jobs. Queda de energia ou falha do próprio systemd ainda pode
+exigir recuperação externa; não alegar rollback garantido nessas condições.
+Não faz downgrade de schema. Se o backend
 não estiver gerenciado na unit/caminho conhecidos, para sem matar processo.
 Transferência privada do JAR a esse staging e adoção de serviço manual ainda
 precisam da identidade real; não instalar unit inventada.

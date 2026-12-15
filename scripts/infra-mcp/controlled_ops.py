@@ -242,14 +242,15 @@ def backend_health(b):
         try:
             with opener.open("http://127.0.0.1:8080/health",timeout=3) as response:
                 if response.status==200 and response.read(16).strip()==b"OK":
-                    b.require(b.backend_identity()["managed"],"backend_identity_changed")
+                    identity,_=b.database_identity()
+                    b.require(identity["managed"],"backend_identity_changed")
                     return
         except Exception:
             pass
         time.sleep(2)
     raise b.Refused("backend_health_failed")
 
-def backend_change(b, action, params):
+def backend_change(b, record, action, params):
     current=backend_status(b)
     verify_state(b,current,params,["unitConfigSha256","currentJarSha256"])
     old=params["currentJarSha256"]
@@ -269,12 +270,13 @@ def backend_change(b, action, params):
     elif action=="backend_rollback":
         candidate=b.ROOT/"rollback"/(params["candidateJarSha256"]+".jar")
         b.require(b.digest(candidate)==params["candidateJarSha256"],"rollback_hash_mismatch")
-    # Freeze new trip writes while stopping the old process. No ad-hoc kill.
-    stopped=False
+    # Persist a recovery marker only AFTER taking the operational lock.
+    # An interrupted worker is recoverable by the fixed systemd ExecStopPost.
     try:
         with maintenance_lock(b):
+            record["recovery"]={"kind":"backend","previousSha256":old}
+            b.atomic_json(b.job_path(record["id"]),record)
             b.run(["/usr/bin/systemctl","stop","bevans-backend.service"],timeout=60)
-            stopped=True
             b.require(b.service_status("backend")["active"]=="inactive","backend_stop_unverified")
         if candidate is not None:
             copy_atomic(b,candidate,JAR,params["candidateJarSha256"])
@@ -282,14 +284,12 @@ def backend_change(b, action, params):
         backend_health(b)
         expected=params.get("candidateJarSha256",old)
         b.require(b.digest(JAR)==expected,"deployed_jar_hash_mismatch")
+        record.pop("recovery",None)
         return {"health":"OK","jarSha256":expected,"schema_rollback":False}
     except Exception:
-        if stopped:
+        if "recovery" in record:
             try:
-                b.run(["/usr/bin/systemctl","stop","bevans-backend.service"],timeout=60)
-                copy_atomic(b,backup,JAR,old)
-                b.run(["/usr/bin/systemctl","start","bevans-backend.service"],timeout=60)
-                backend_health(b)
+                recover(b,record)
             except Exception:
                 raise b.Refused("backend_rollback_failed")
             raise b.Refused("backend_change_failed_rolled_back")
@@ -317,6 +317,8 @@ def mcp_change(b, record, params):
         b.require(b.digest(backup)==old,"mcp_backup_conflict")
     else:
         copy_atomic(b,SERVER,backup,old,0o600)
+    record["recovery"]={"kind":"mcp","previousSha256":old}
+    b.atomic_json(b.job_path(record["id"]),record)
     try:
         copy_atomic(b,src,SERVER,new)
         b.run(["/usr/bin/systemctl","restart","bevans-infra-mcp.service"],timeout=40)
@@ -332,18 +334,56 @@ def mcp_change(b, record, params):
                 b.require(b.read_json(marker)=={"candidateServerSha256":new},"confirmation_invalid")
                 b.require(b.digest(SERVER)==new,"mcp_source_changed")
                 anonymous_denied(b)
+                record.pop("recovery",None)
                 return {"serverSha256":new,"anonymous_denied":True,"owner_confirmed":True}
             time.sleep(2)
         raise b.Refused("mcp_confirmation_timeout")
     except Exception:
         try:
-            copy_atomic(b,backup,SERVER,old)
-            b.run(["/usr/bin/systemctl","restart","bevans-infra-mcp.service"],timeout=40)
-            anonymous_denied(b)
-            b.require(b.service_status("mcp")["active"]=="active","mcp_rollback_not_active")
+            recover(b,record)
         except Exception:
             raise b.Refused("mcp_rollback_failed")
         raise b.Refused("mcp_update_failed_rolled_back")
+
+def recover(b,record):
+    marker=record.get("recovery")
+    if not marker:
+        return
+    b.keys(marker,["kind","previousSha256"])
+    old=marker["previousSha256"]
+    b.require(type(old) is str and b.HEX64.fullmatch(old),"recovery_hash_invalid")
+    if marker["kind"]=="backend":
+        b.require(record["operation"] in ("backend_restart","backend_deploy","backend_rollback")
+                  and record["critical"]["parameters"]["currentJarSha256"]==old,
+                  "recovery_operation_mismatch")
+        source=b.ROOT/"rollback"/(old+".jar")
+        b.require(b.digest(source)==old,"recovery_artifact_invalid")
+        state=b.service_status("backend")["active"]
+        if b.digest(JAR)!=old:
+            b.run(["/usr/bin/systemctl","stop","bevans-backend.service"],timeout=60)
+            copy_atomic(b,source,JAR,old)
+            state="inactive"
+        if state!="active":
+            b.run(["/usr/bin/systemctl","start","bevans-backend.service"],timeout=60)
+        backend_health(b)
+    elif marker["kind"]=="mcp":
+        b.require(record["operation"]=="mcp_update" and
+                  record["critical"]["parameters"]["currentServerSha256"]==old,
+                  "recovery_operation_mismatch")
+        source=b.ROOT/"rollback"/(old+".py")
+        b.require(b.digest(source)==old,"recovery_artifact_invalid")
+        if b.digest(SERVER)!=old:
+            copy_atomic(b,source,SERVER,old)
+            b.run(["/usr/bin/systemctl","restart","bevans-infra-mcp.service"],timeout=40)
+        elif b.service_status("mcp")["active"]!="active":
+            b.run(["/usr/bin/systemctl","start","bevans-infra-mcp.service"],timeout=40)
+        anonymous_denied(b)
+        b.require(b.service_status("mcp")["active"]=="active","mcp_rollback_not_active")
+    else:
+        raise b.Refused("recovery_kind_invalid")
+    record.pop("recovery",None)
+    record["evidence"]={"rolled_back":True,"previousSha256":old}
+    b.atomic_json(b.job_path(record["id"]),record)
 
 def confirm_mcp(b,jid,sha):
     b.require(type(sha) is str and b.HEX64.fullmatch(sha),"invalid_hash")
@@ -382,7 +422,7 @@ def execute(b,record):
         return {"configSha256":b.atomic_json(PUBLISHER,data),"enabled":False,
                 "retentionEnabled":False}
     if action in ("backend_restart","backend_deploy","backend_rollback"):
-        return backend_change(b,action,params)
+        return backend_change(b,record,action,params)
     if action=="mcp_update":
         return mcp_change(b,record,params)
     raise b.Refused("critical_operation_not_allowed")

@@ -119,6 +119,27 @@ class BrokerTests(unittest.TestCase):
                 self.assertEqual(c.validate_ticket(b,"nginx_reload",ticket,signature)["parameters"],ticket["parameters"])
                 with self.assertRaisesRegex(b.Refused,"ticket_already_used"):
                     c.validate_ticket(b,"nginx_reload",ticket,signature)
+    def test_recovery_rejects_mismatched_operation_without_effect(self):
+        import controlled_ops as c
+        with patch.object(b,"run") as run:
+            record={"operation":"nginx_reload","recovery":{"kind":"backend",
+                     "previousSha256":"a"*64},"critical":{"parameters":{}}}
+            with self.assertRaises(b.Refused): c.recover(b,record)
+            run.assert_not_called()
+    def test_mcp_rollback_uses_only_pinned_previous_source(self):
+        import controlled_ops as c
+        old="a"*64; new="b"*64
+        record={"id":"c"*32,"operation":"mcp_update","critical":{"parameters":{
+            "currentServerSha256":old,"candidateServerSha256":new}},
+            "recovery":{"kind":"mcp","previousSha256":old}}
+        with patch.object(b,"digest",side_effect=[old,new]), \
+             patch.object(b,"run") as run,patch.object(c,"copy_atomic") as copy, \
+             patch.object(c,"anonymous_denied"),patch.object(b,"service_status",return_value={"active":"active"}), \
+             patch.object(b,"atomic_json"):
+            c.recover(b,record)
+            self.assertNotIn("recovery",record)
+            copy.assert_called_once_with(b,b.ROOT/"rollback"/(old+".py"),c.SERVER,old)
+            run.assert_called_once_with(["/usr/bin/systemctl","restart","bevans-infra-mcp.service"],timeout=40)
     def test_adapter_requires_owner(self):
         with patch.object(a.socket,"socket") as fake:
             self.assertEqual(a.invoke("infra_backup_create",{})["error"],

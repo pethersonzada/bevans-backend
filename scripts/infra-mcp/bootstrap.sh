@@ -8,7 +8,10 @@ src=$(cd "$(dirname "$0")/../.." && pwd -P)
 [[ $(git -C "$src" rev-parse HEAD) == "$1" ]]
 [[ -z $(git -C "$src" status --porcelain --untracked-files=all) ]]
 mcp=/opt/bevans-infra-mcp/server.py
-[[ -f "$mcp" && ! -L "$mcp" && $(stat -c '%u' "$mcp") == 0 ]] || {
+[[ -f "$mcp" && ! -L "$mcp" && $(stat -c '%u' "$mcp") == 0 &&
+   $(realpath "$mcp") == "$mcp" && $((8#$(stat -c %a "$mcp") & 0022)) == 0 &&
+   $(stat -c '%u' "$(dirname "$mcp")") == 0 &&
+   $((8#$(stat -c %a "$(dirname "$mcp")") & 0022)) == 0 ]] || {
     echo "MCP source identity requires review; no changes made" >&2; exit 1; }
 systemctl is-active --quiet bevans-infra-mcp.service
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$src/scripts/infra-mcp" -p 'test_*.py'
@@ -81,7 +84,7 @@ allowed={"tools/list","tools/call","initialize","notifications/initialized","pin
          "method","result","error","jsonrpc","id","content","type","text","inputSchema"}
 class Redact(ast.NodeTransformer):
     def visit_Constant(self,node):
-        if isinstance(node.value,(str,bytes)) and node.value not in allowed:
+        if (isinstance(node.value,(str,bytes)) and node.value not in allowed) or type(node.value) in (int,float,complex):
             return ast.copy_location(ast.Constant("<redacted>"),node)
         return node
     def visit_JoinedStr(self,node):

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Local, read-only diagnostic helper for a reviewed V3 broker integration.
+No installation, privilege escalation, SQL from callers, secrets or raw logs.
+Never expose CLI path/connection arguments directly as MCP arguments.
+"""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+from collections import Counter
+
+SOURCE = "vanapp"
+TARGET = "bevans_mcp_restore_test"
+PG_BIN = Path("/usr/lib/postgresql/14/bin")
+PG_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "PGCLIENTENCODING": "UTF8",
+          "PGPASSFILE": "/dev/null", "PGCONNECT_TIMEOUT": "5",
+          "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000 -c lock_timeout=3000"}
+SERVICES = {"backend": "bevans-production.service", "mcp": "bevans-infra-mcp.service",
+            "nginx": "nginx.service", "postgresql": "postgresql.service"}
+SCHEMA_FILTER = r"n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'"
+COUNT_SQL = f"""
+SELECT format('SELECT json_build_array(%L,count(*)) FROM ONLY %I.%I',
+              n.nspname||'.'||c.relname,n.nspname,c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE c.relkind IN ('r','p') AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
+\gexec
+"""
+CONSTRAINT_SQL = f"""
+SELECT json_build_array(n.nspname,t.relname,c.conname,c.contype,c.convalidated,pg_get_constraintdef(c.oid))
+FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+JOIN pg_namespace n ON n.oid=t.relnamespace WHERE {SCHEMA_FILTER}
+;
+"""
+INDEX_SQL = f"""
+SELECT json_build_array(n.nspname,t.relname,i.relname,x.indisvalid,x.indisready,pg_get_indexdef(i.oid))
+FROM pg_index x JOIN pg_class t ON t.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid
+JOIN pg_namespace n ON n.oid=t.relnamespace WHERE {SCHEMA_FILTER};
+""".replace("ORDER BY 1;", ";")
+SEQUENCE_SQL = f"""
+SELECT json_build_array(n.nspname,c.relname,s.seqtypid::regtype::text,s.seqstart,s.seqincrement,
+s.seqmax,s.seqmin,s.seqcache,s.seqcycle)
+FROM pg_sequence s JOIN pg_class c ON c.oid=s.seqrelid
+JOIN pg_namespace n ON n.oid=c.relnamespace WHERE {SCHEMA_FILTER};
+"""
+SEQUENCE_STATE_SQL = f"""
+SELECT format('SELECT json_build_array(%L,last_value,is_called) FROM %I.%I',
+              n.nspname||'.'||c.relname,n.nspname,c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE c.relkind='S' AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
+\gexec
+"""
+# Explicitly inspect metadata only; counts and sequence state are not row contents.
+def run(argv, *, sql=None, env=None, timeout=30):
+    result = subprocess.run([str(x) for x in argv], input=sql, text=True,
+                            encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            env=env or {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                            timeout=timeout, check=True)
+    return result.stdout
+
+def pg_args(database):
+    if database not in (SOURCE, TARGET):
+        raise ValueError("database_not_allowed")
+    return ["-h", "/var/run/postgresql", "-p", "5432", "-U", "postgres", "-w", "-d", database]
+
+def rows(database, sql):
+    raw = run([PG_BIN/"psql", "-XqAt", "-v", "ON_ERROR_STOP=1", *pg_args(database)],
+              sql="BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSET LOCAL search_path=pg_catalog;\n"+sql+"\nROLLBACK;\n",
+              env=PG_ENV)
+    return sorted((json.loads(line) for line in raw.splitlines() if line.strip()),
+                  key=lambda x: json.dumps(x, sort_keys=True))
+
+def normalize_schema(data):
+    return "\n".join(line for line in data.splitlines()
+                     if not re.match(r"^\\(?:un)?restrict\s", line)
+                     and not line.startswith(("-- Dumped from database version ", "-- Dumped by pg_dump version ")))
+
+def collect(database):
+    schema = run([PG_BIN/"pg_dump", *pg_args(database), "--schema-only", "--no-owner",
+                  "--no-privileges", "--no-tablespaces", "--lock-wait-timeout=3s"],
+                 env=PG_ENV, timeout=45)
+    return {"schema": normalize_schema(schema), "tables": rows(database, COUNT_SQL),
+            "constraints": rows(database, CONSTRAINT_SQL), "indexes": rows(database, INDEX_SQL),
+            "sequences": rows(database, SEQUENCE_SQL), "sequence_state": rows(database, SEQUENCE_STATE_SQL)}
+
+def summarize(a, b):
+    result = {"schema_equal": a["schema"] == b["schema"], "scope": "structural_no_owner_acl_tablespace",
+              "point_in_time_proof": False, "live_counts_may_drift": True,
+              "sequence_state_may_drift": True}
+    for key in ("tables", "constraints", "indexes", "sequences", "sequence_state"):
+        left, right = a[key], b[key]
+        result[key] = {"source_items": len(left), "restored_items": len(right), "equal": left == right}
+    result["tables"]["source_rows"] = sum(row[1] for row in a["tables"])
+    result["tables"]["restored_rows"] = sum(row[1] for row in b["tables"])
+    result["indexes"]["invalid_restored"] = sum(not (row[3] and row[4]) for row in b["indexes"])
+    return result
+
+def stable_file(path, *, gzip_check=False, max_expanded=2*1024**3):
+    # Caller must supply a root-pinned, allowlisted path from trusted configuration.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        first = os.fstat(f.fileno())
+        if not stat.S_ISREG(first.st_mode):
+            raise ValueError("not_regular_file")
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            digest.update(chunk)
+        result = {"bytes": first.st_size, "sha256": digest.hexdigest()}
+        if gzip_check:
+            f.seek(0)
+            expanded = 0
+            with gzip.GzipFile(fileobj=f, mode="rb") as g:
+                for chunk in iter(lambda: g.read(1024*1024), b""):
+                    expanded += len(chunk)
+                    if expanded > max_expanded:
+                        raise ValueError("expanded_size_limit")
+            if not expanded:
+                raise ValueError("empty_backup")
+            result.update(gzip_integrity=True, expanded_bytes=expanded, restore_proven=False)
+        last = os.fstat(f.fileno())
+        current = os.stat(path, follow_symlinks=False)
+        fingerprint = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        if fingerprint(first) != fingerprint(last) or fingerprint(last) != fingerprint(current):
+            raise ValueError("file_changed")
+        return result
+
+def journal_summary(service):
+    if service not in SERVICES:
+        raise ValueError("service_not_allowed")
+    raw = run(["/usr/bin/journalctl", "--no-pager", "-q", "-u", SERVICES[service],
+               "-n", "100", "-o", "json", "--output-fields=PRIORITY"], timeout=10)
+    priorities = Counter()
+    for line in raw.splitlines():
+        value = str(json.loads(line).get("PRIORITY", "unknown"))
+        priorities[value if value in tuple(map(str,range(8))) else "unknown"] += 1
+    return {"entries": sum(priorities.values()), "priority_counts": dict(priorities), "raw_messages": False}
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="op", required=True)
+    sub.add_parser("compare")
+    for name in ("hash", "gzip-check"):
+        p = sub.add_parser(name)
+        p.add_argument("path", type=Path)
+    p = sub.add_parser("journal-summary")
+    p.add_argument("service", choices=SERVICES)
+    a = parser.parse_args()
+    try:
+        if a.op == "compare":
+            result = summarize(collect(SOURCE), collect(TARGET))
+        elif a.op == "journal-summary":
+            result = journal_summary(a.service)
+        else:
+            result = stable_file(a.path, gzip_check=a.op == "gzip-check")
+        print(json.dumps({"ok": True, "result": result}, sort_keys=True))
+    except (OSError, ValueError, subprocess.SubprocessError, EOFError, KeyError):
+        # Never forward command line, SQL error, path, environment or raw data.
+        print(json.dumps({"ok": False, "error": "diagnostic_failed"}))
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

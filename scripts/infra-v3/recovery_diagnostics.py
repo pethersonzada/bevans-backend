@@ -25,8 +25,8 @@ SERVICES = {"backend": "bevans-production.service", "mcp": "bevans-infra-mcp.ser
             "nginx": "nginx.service", "postgresql": "postgresql.service"}
 SCHEMA_FILTER = r"n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'"
 COUNT_SQL = f"""
-SELECT format('SELECT json_build_array(%L,count(*)) FROM ONLY %I.%I',
-              n.nspname||'.'||c.relname,n.nspname,c.relname)
+SELECT format('SELECT json_build_array(%L,%L,count(*)) FROM ONLY %I.%I',
+              n.nspname,c.relname,n.nspname,c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 WHERE c.relkind IN ('r','p') AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
 \gexec
@@ -34,14 +34,13 @@ WHERE c.relkind IN ('r','p') AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
 CONSTRAINT_SQL = f"""
 SELECT json_build_array(n.nspname,t.relname,c.conname,c.contype,c.convalidated,pg_get_constraintdef(c.oid))
 FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
-JOIN pg_namespace n ON n.oid=t.relnamespace WHERE {SCHEMA_FILTER}
-;
+JOIN pg_namespace n ON n.oid=t.relnamespace WHERE {SCHEMA_FILTER};
 """
 INDEX_SQL = f"""
 SELECT json_build_array(n.nspname,t.relname,i.relname,x.indisvalid,x.indisready,pg_get_indexdef(i.oid))
 FROM pg_index x JOIN pg_class t ON t.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid
 JOIN pg_namespace n ON n.oid=t.relnamespace WHERE {SCHEMA_FILTER};
-""".replace("ORDER BY 1;", ";")
+"""
 SEQUENCE_SQL = f"""
 SELECT json_build_array(n.nspname,c.relname,s.seqtypid::regtype::text,s.seqstart,s.seqincrement,
 s.seqmax,s.seqmin,s.seqcache,s.seqcycle)
@@ -49,8 +48,8 @@ FROM pg_sequence s JOIN pg_class c ON c.oid=s.seqrelid
 JOIN pg_namespace n ON n.oid=c.relnamespace WHERE {SCHEMA_FILTER};
 """
 SEQUENCE_STATE_SQL = f"""
-SELECT format('SELECT json_build_array(%L,last_value,is_called) FROM %I.%I',
-              n.nspname||'.'||c.relname,n.nspname,c.relname)
+SELECT format('SELECT json_build_array(%L,%L,last_value,is_called) FROM %I.%I',
+              n.nspname,c.relname,n.nspname,c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 WHERE c.relkind='S' AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
 \gexec
@@ -95,9 +94,10 @@ def summarize(a, b):
     for key in ("tables", "constraints", "indexes", "sequences", "sequence_state"):
         left, right = a[key], b[key]
         result[key] = {"source_items": len(left), "restored_items": len(right), "equal": left == right}
-    result["tables"]["source_rows"] = sum(row[1] for row in a["tables"])
-    result["tables"]["restored_rows"] = sum(row[1] for row in b["tables"])
+    result["tables"]["source_rows"] = sum(row[2] for row in a["tables"])
+    result["tables"]["restored_rows"] = sum(row[2] for row in b["tables"])
     result["indexes"]["invalid_restored"] = sum(not (row[3] and row[4]) for row in b["indexes"])
+    result["constraints"]["unvalidated_restored"] = sum(not row[4] for row in b["constraints"])
     return result
 
 def stable_file(path, *, gzip_check=False, max_expanded=2*1024**3):

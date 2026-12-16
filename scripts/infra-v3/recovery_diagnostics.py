@@ -164,12 +164,78 @@ def journal_summary(service):
         priorities[value if value in tuple(map(str,range(8))) else "unknown"] += 1
     return {"entries": sum(priorities.values()), "priority_counts": dict(priorities), "raw_messages": False}
 
+
+def process_identity(pid):
+    # A trusted broker must discover the PID from port 8080; never accept it remotely.
+    if type(pid) is not int or pid <= 1:
+        raise ValueError("invalid_pid")
+    p = Path("/proc")/str(pid)
+    expected = Path("/home/ubuntu/bevans-backend/target/bevans-backend-0.0.1-SNAPSHOT.jar")
+    import pwd
+    if p.stat().st_uid != pwd.getpwnam("ubuntu").pw_uid:
+        raise ValueError("unexpected_process_owner")
+    def proc_stat(path):
+        # Linux comm can contain spaces and parentheses; fields after the last ')' are stable.
+        fields = (path/"stat").read_text().rsplit(")",1)[1].split()
+        return int(fields[1]), fields[19]
+    parent,start = proc_stat(p)
+    argv = (p/"cmdline").read_bytes().split(b"\0")
+    if b"-jar" not in argv or argv.index(b"-jar")+1 >= len(argv):
+        raise ValueError("java_jar_not_found")
+    if os.fsdecode(argv[argv.index(b"-jar")+1]) != str(expected) or expected.resolve() != expected:
+        raise ValueError("jar_not_allowlisted")
+    if Path(os.readlink(p/"exe")).name != "java":
+        raise ValueError("not_java")
+    cwd = Path(os.readlink(p/"cwd"))
+    env_names = {item.split(b"=",1)[0] for item in (p/"environ").read_bytes().split(b"\0") if b"=" in item}
+    pm2_parent = False
+    for _ in range(16):
+        if parent <= 1:
+            break
+        pp=Path("/proc")/str(parent)
+        try:
+            comm=(pp/"comm").read_text().strip()
+            cmd=(pp/"cmdline").read_bytes().split(b"\0",1)[0]
+            pm2_parent |= comm.startswith("PM2") or cmd.startswith(b"PM2")
+            parent,_=proc_stat(pp)
+        except FileNotFoundError:
+            break
+    # Read PID files only; do not invoke PM2 CLI (which may start a daemon).
+    pm2_pid_match=False
+    for f in Path("/home/ubuntu/.pm2/pids").glob("vanapp-api-*.pid"):
+        try:
+            if f.is_file() and not f.is_symlink() and f.stat().st_size<=32:
+                pm2_pid_match |= f.read_text().strip()==str(pid)
+        except OSError:
+            continue
+    fields=("User","WorkingDirectory","ExecStart","Environment","EnvironmentFiles","Restart","NoNewPrivileges","ActiveState","MainPID")
+    raw=run(["/usr/bin/systemctl","show","--no-pager","--property="+",".join(fields),
+             "bevans-production.service"],timeout=10)
+    unit=dict(line.split("=",1) for line in raw.splitlines() if "=" in line)
+    file_info=stable_file(expected)
+    if proc_stat(p)[1] != start:
+        raise ValueError("process_identity_changed")
+    return {"pid":pid,"jar_file":file_info,"loaded_jar_bytes_proven":False,
+            "pm2_ancestor_detected":pm2_parent,"pm2_vanapp_api_pid_file_matches":pm2_pid_match,
+            "working_directory_matches_unit":unit.get("WorkingDirectory")==str(cwd),
+            "unit_user_matches":unit.get("User")=="ubuntu",
+            "unit_references_current_jar":str(expected) in unit.get("ExecStart",""),
+            "unit_environment_file_configured":bool(unit.get("EnvironmentFiles")),
+            "unit_inline_environment_configured":bool(unit.get("Environment")),
+            "process_environment_variable_count":len(env_names),
+            "unit_no_new_privileges":unit.get("NoNewPrivileges")=="yes",
+            "unit_inactive":unit.get("ActiveState")=="inactive",
+            "unit_restart_disabled":unit.get("Restart")=="no",
+            "java_arguments_and_environment_equivalence_proven":False}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="op", required=True)
     sub.add_parser("compare")
     sub.add_parser("migration-probes")
     sub.add_parser("restore-access")
+    p = sub.add_parser("process-identity")
+    p.add_argument("pid", type=int)
     for name in ("hash", "gzip-check"):
         p = sub.add_parser(name)
         p.add_argument("path", type=Path)
@@ -184,6 +250,8 @@ def main():
                       "presence_only": True, "schema_assumed": "public"}
         elif a.op == "restore-access":
             result = dict(rows(TARGET, ACL_SQL))
+        elif a.op == "process-identity":
+            result = process_identity(a.pid)
         elif a.op == "journal-summary":
             result = journal_summary(a.service)
         else:

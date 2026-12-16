@@ -54,6 +54,30 @@ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 WHERE c.relkind='S' AND {SCHEMA_FILTER} ORDER BY n.nspname,c.relname
 \gexec
 """
+
+# Fixed probes, not a complete migration ledger. Presence does not prove DDL equivalence.
+MIGRATION_SQL = """
+WITH expected(migration, object_name) AS (VALUES
+ ('025','idx_notificacoes_usuario_visiveis'),
+ ('038','mapbox_directions_lease'),('038','mapbox_directions_recibo'),('038','mapbox_directions_identidade'),
+ ('039','reservas_atualizacao'),('039','escritas_atualizacao'),('039','idx_escritas_atualizacao_expira'),
+ ('040','mapbox_excursao_navegacao'),('040','mapbox_excursao_directions_lease'),
+ ('040','mapbox_excursao_directions_recibo'),('040','mapbox_excursao_directions_identidade'))
+SELECT json_build_array(migration,object_name,to_regclass(format('%I.%I','public',object_name)) IS NOT NULL)
+FROM expected
+UNION ALL SELECT json_build_array('025','notificacoes.ocultada_em', EXISTS (
+ SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+ AND table_name='notificacoes' AND column_name='ocultada_em' AND data_type='timestamp with time zone'));
+"""
+ACL_SQL = """
+SELECT json_build_array('public_connect', EXISTS (
+ SELECT 1 FROM aclexplode(coalesce(datacl,acldefault('d',datdba))) AS a
+ WHERE a.grantee=0 AND a.privilege_type='CONNECT'))
+FROM pg_database WHERE datname=current_database();
+SELECT json_build_array('other_sessions',count(*)) FROM pg_stat_activity
+WHERE datname=current_database() AND pid<>pg_backend_pid();
+"""
+
 # Explicitly inspect metadata only; counts and sequence state are not row contents.
 def run(argv, *, sql=None, env=None, timeout=30):
     result = subprocess.run([str(x) for x in argv], input=sql, text=True,
@@ -144,6 +168,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="op", required=True)
     sub.add_parser("compare")
+    sub.add_parser("migration-probes")
+    sub.add_parser("restore-access")
     for name in ("hash", "gzip-check"):
         p = sub.add_parser(name)
         p.add_argument("path", type=Path)
@@ -153,6 +179,11 @@ def main():
     try:
         if a.op == "compare":
             result = summarize(collect(SOURCE), collect(TARGET))
+        elif a.op == "migration-probes":
+            result = {"source": rows(SOURCE, MIGRATION_SQL), "restored": rows(TARGET, MIGRATION_SQL),
+                      "presence_only": True, "schema_assumed": "public"}
+        elif a.op == "restore-access":
+            result = dict(rows(TARGET, ACL_SQL))
         elif a.op == "journal-summary":
             result = journal_summary(a.service)
         else:

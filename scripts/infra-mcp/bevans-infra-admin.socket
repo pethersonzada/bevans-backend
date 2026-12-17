@@ -1,0 +1,14 @@
+[Unit]
+Description=BeVans fixed-operation administration socket
+
+[Socket]
+ListenStream=/run/bevans-infra-admin.sock
+SocketUser=root
+SocketGroup=bevans-infra-admin
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

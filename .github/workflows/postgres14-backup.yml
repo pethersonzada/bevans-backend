@@ -25,6 +25,12 @@ jobs:
         run: |
           python3 -m py_compile scripts/backup/pg14_backup.py
           python3 scripts/backup/pg14_backup.py fixture --scratch /tmp
+      - name: Testar diagnostico V3 em cluster PG14 descartavel
+        env:
+          BEVANS_DIAGNOSTICS_PG14_FIXTURE: '1'
+        run: |
+          python3 -m py_compile scripts/infra-v3/recovery_diagnostics.py
+          python3 -m unittest discover -s scripts/infra-v3 -p 'test_*.py' -v
       - name: Inventariar migrations versionadas sem executar SQL
         run: |
           bash scripts/ci/inventario_migrations.sh > "$RUNNER_TEMP/migrations.sha256"

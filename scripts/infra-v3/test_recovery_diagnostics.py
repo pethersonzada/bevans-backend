@@ -98,6 +98,41 @@ class PostgresFixtureTest(unittest.TestCase):
                     changed=d.summarize(a,d.collect(d.TARGET))
                     self.assertFalse(changed["tables"]["equal"])
                     self.assertFalse(changed["sequence_state"]["equal"])
+                    # Only the private Unix socket of this temporary cluster.
+                    psql=[bin/"psql",*args(d.TARGET),"-X","-v","ON_ERROR_STOP=1"]
+                    def execute(sql):
+                        subprocess.run([*psql,"-c",sql],check=True,timeout=20,stdout=subprocess.DEVNULL)
+                    execute("""CREATE TABLE usuarios(id bigint PRIMARY KEY);
+                              CREATE TABLE viagem(id bigint PRIMARY KEY);
+                              CREATE TABLE execucoes_excursao(id bigint PRIMARY KEY);
+                              INSERT INTO usuarios VALUES(1);""")
+                    migrations=Path(__file__).resolve().parents[2]/"docs/migrations"
+                    for name in ("038-navigation-directions-lease.sql","039-reserva-atualizacao.sql",
+                                 "040-directions-excursoes.sql"):
+                        subprocess.run([*psql,"-f",migrations/name],check=True,timeout=20)
+                    probes=[r for r in d.rows(d.TARGET,d.MIGRATION_SQL) if r[0] in ("038","039","040")]
+                    self.assertEqual(len(probes),10)
+                    self.assertTrue(all(r[2] for r in probes),probes)
+                    execute("""DO $bevans$
+                    DECLARE token uuid := '11111111-1111-1111-1111-111111111111';
+                    BEGIN
+                      INSERT INTO reservas_atualizacao VALUES(1,token,now(),'PREPARACAO');
+                      BEGIN
+                        INSERT INTO reservas_atualizacao VALUES(1,token,now(),'CONFIRMACAO');
+                        RAISE EXCEPTION 'reserva duplicada';
+                      EXCEPTION WHEN unique_violation THEN NULL; END;
+                      BEGIN
+                        UPDATE reservas_atualizacao SET fase='INVALIDA';
+                        RAISE EXCEPTION 'fase invalida aceita';
+                      EXCEPTION WHEN check_violation THEN NULL; END;
+                      UPDATE reservas_atualizacao SET fase='CONFIRMACAO';
+                      INSERT INTO escritas_atualizacao VALUES(1,token,now());
+                      DELETE FROM usuarios WHERE id=1;
+                      IF EXISTS(SELECT FROM reservas_atualizacao) OR EXISTS(SELECT FROM escritas_atualizacao)
+                      THEN RAISE EXCEPTION 'registros orfaos'; END IF;
+                    END $bevans$;""")
+                    execute(f'REVOKE CONNECT ON DATABASE "{d.TARGET}" FROM PUBLIC')
+                    self.assertFalse(dict(d.rows(d.TARGET,d.ACL_SQL))["public_connect"])
             finally:
                 if (data/"postmaster.pid").exists():
                     subprocess.run([bin/"pg_ctl","-D",data,"-m","fast","-w","-t","30","stop"],check=True,

@@ -113,7 +113,7 @@ class PostgresFixtureTest(unittest.TestCase):
                     probes=[r for r in d.rows(d.TARGET,d.MIGRATION_SQL) if r[0] in ("038","039","040")]
                     self.assertEqual(len(probes),10)
                     self.assertTrue(all(r[2] for r in probes),probes)
-                    execute("""DO $
+                    execute("""DO $bevans$
                     DECLARE token uuid := '11111111-1111-1111-1111-111111111111';
                     BEGIN
                       INSERT INTO reservas_atualizacao VALUES(1,token,now(),'PREPARACAO');
@@ -130,7 +130,7 @@ class PostgresFixtureTest(unittest.TestCase):
                       DELETE FROM usuarios WHERE id=1;
                       IF EXISTS(SELECT FROM reservas_atualizacao) OR EXISTS(SELECT FROM escritas_atualizacao)
                       THEN RAISE EXCEPTION 'registros orfaos'; END IF;
-                    END $;""")
+                    END $bevans$;""")
                     execute(f'REVOKE CONNECT ON DATABASE "{d.TARGET}" FROM PUBLIC')
                     self.assertFalse(dict(d.rows(d.TARGET,d.ACL_SQL))["public_connect"])
             finally:

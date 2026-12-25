@@ -46,7 +46,11 @@ class RealAndroidSignature(unittest.TestCase):
                             '-keyalg','RSA','-keysize','2048','-validity','2'],check=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             cert=subprocess.check_output(['keytool','-exportcert','-keystore',str(key),'-storepass:env','BEVANS_TEST_PASSWORD','-alias','test'],env=env)
             expected=hashlib.sha256(cert).hexdigest()
-            with zipfile.ZipFile(apk,'w') as bundle:bundle.writestr('assets/test.txt','synthetic data')
+            manifest=root/'AndroidManifest.xml'
+            manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.fixture"><uses-sdk android:minSdkVersion="28"/><application android:label="Fixture"/></manifest>')
+            subprocess.run(['/usr/bin/aapt','package','-f','-M',str(manifest),'-I',
+                            '/usr/share/android-framework-res/framework-res.apk','-F',str(apk)],
+                           check=True,stdout=subprocess.DEVNULL)
             with patch('publish.CERT',expected),self.assertRaises(subprocess.CalledProcessError):verify_apk_signature(apk)
             subprocess.run(['/usr/bin/apksigner','sign','--min-sdk-version','28','--ks',str(key),'--ks-key-alias','test',
                             '--ks-pass','env:BEVANS_TEST_PASSWORD','--key-pass','env:BEVANS_TEST_PASSWORD',str(apk)],

@@ -5,6 +5,8 @@ import os, time, shutil
 from unittest.mock import patch
 class Publication(unittest.TestCase):
     def setUp(self):
+        fake_signature=patch("publish.verify_apk_signature",return_value=None)
+        fake_signature.start();self.addCleanup(fake_signature.stop)
         self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
         for c in ("stable","experimental"):(self.root/c).mkdir()
         (self.root/"read.lock").touch()
@@ -142,4 +144,10 @@ class Publication(unittest.TestCase):
     def test_quota(self):
         with self.assertRaises(ValueError):publish(self.bundle(11),self.root,1,0,10)
         self.assertFalse((self.root/"stable/current").exists())
+    def test_certificado_recusado_nao_altera_versao_ativa(self):
+        publish(self.bundle(11),self.root,1000000,0,10)
+        with patch("publish.verify_apk_signature",side_effect=ValueError("certificado Android invalido")):
+            with self.assertRaises(ValueError):publish(self.bundle(12),self.root,1000000,0,10)
+        self.assertEqual("11",(self.root/"stable/current").read_text().strip())
+        self.assertFalse((self.root/"stable/12").exists())
 if __name__=="__main__":unittest.main()

@@ -8,6 +8,11 @@ runtime=$1; sshkey=$2; manifest=$3
 openssl pkey -pubin -in "$manifest" -noout
 bits=$(openssl rsa -pubin -in "$manifest" -text -noout | sed -n 's/^Public-Key: (\([0-9][0-9]*\) bit)$/\1/p')
 [[ "$bits" =~ ^[0-9]+$ && "$bits" -ge 2048 ]]
+[[ -x /usr/bin/apksigner && -f /usr/bin/apksigner ]]
+for tool in /usr/bin/apksigner "$(readlink -f /usr/bin/apksigner)"; do
+  [[ $(stat -Lc '%u' "$tool") == 0 && $((8#$(stat -Lc '%a' "$tool") & 0022)) == 0 ]]
+done
+/usr/bin/apksigner version >/dev/null
 groupadd -f bevans-updates-read
 id bevans-publish >/dev/null 2>&1 || useradd -m -s /bin/sh bevans-publish
 passwd -l bevans-publish >/dev/null

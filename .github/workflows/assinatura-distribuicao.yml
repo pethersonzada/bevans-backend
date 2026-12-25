@@ -22,7 +22,7 @@ jobs:
       - name: Instalar ferramentas Android do Ubuntu
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apksigner openjdk-17-jdk-headless
+          sudo apt-get install -y --no-install-recommends apksigner aapt android-framework-res openjdk-17-jdk-headless
       - name: Validar assinaturas com chave descartável
         env:
           BEVANS_TEST_REAL_APKSIGNER: '1'

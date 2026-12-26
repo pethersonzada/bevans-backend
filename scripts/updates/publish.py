@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
 CONFIG=Path("/etc/bevans/update-publish.json")
-CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8"
+CERT="94acc46be73096c265c93ad15a1f3fafc673cfc3e8d7647ab7cd19f0a7abcaa8"
 APKSIGNER="/usr/bin/apksigner"
 LIMITS={"update-manifest.json":65536,"update-manifest.json.sig":8192,
         "bevans-arm64.apk":2147483647,"bevans-universal.apk":2147483647,

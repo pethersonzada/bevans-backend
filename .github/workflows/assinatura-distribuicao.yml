@@ -1,0 +1,29 @@
+name: Verificar assinatura Android da distribuição privada
+on:
+  pull_request:
+    paths:
+      - 'scripts/updates/**'
+      - '.github/workflows/assinatura-distribuicao.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/updates/**'
+      - '.github/workflows/assinatura-distribuicao.yml'
+permissions:
+  contents: read
+jobs:
+  assinatura:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Instalar ferramentas Android do Ubuntu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apksigner aapt android-framework-res openjdk-17-jdk-headless
+      - name: Validar assinaturas com chave descartável
+        env:
+          BEVANS_TEST_REAL_APKSIGNER: '1'
+        run: python3 -m unittest discover -s scripts/updates -p 'test_*.py' -v

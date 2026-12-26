@@ -7,7 +7,8 @@ from pathlib import Path
 
 ROOT=Path("/var/lib/bevans/updates")
 CONFIG=Path("/etc/bevans/update-publish.json")
-CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8"
+CERT="94acc46be73096c265c93ad15a1f3fafc673cfc3e8d7647ab7cd19f0a7abcaa8"
+APKSIGNER="/usr/bin/apksigner"
 LIMITS={"update-manifest.json":65536,"update-manifest.json.sig":8192,
         "bevans-arm64.apk":2147483647,"bevans-universal.apk":2147483647,
         "checksums.sha256":4096,"release-notes.md":65536}
@@ -29,6 +30,27 @@ def hash_stream(f):
     h=hashlib.sha256()
     for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
     return h.hexdigest()
+
+def require_apksigner():
+    executable=Path(APKSIGNER)
+    resolved=executable.resolve(strict=True)
+    for item in (executable,resolved):
+        info=item.stat()
+        require(info.st_uid==0 and not info.st_mode & 0o022 and item.is_file(),"verificador inseguro")
+    return executable
+
+def verify_apk_signature(path):
+    """Fail closed if Android signature or sole signing certificate is invalid."""
+    executable=require_apksigner()
+    result=subprocess.run([str(executable),"verify","--print-certs","--min-sdk-version","28",str(path)],
+        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+        env={"PATH":"/usr/bin:/bin","LC_ALL":"C","JAVA_TOOL_OPTIONS":"-Xmx128m"},
+        timeout=120,check=True)
+    require(len(result.stdout)<=16384,"saida invalida")
+    lines=result.stdout.decode("ascii").splitlines()
+    signers=[line for line in lines if re.fullmatch(r"Signer #[0-9]+ certificate SHA-256 digest: [0-9a-fA-F]{64}",line)]
+    require(len(signers)==1 and signers[0].startswith("Signer #1 certificate SHA-256 digest: ")
+            and signers[0].rsplit(" ",1)[1].lower()==CERT,"certificado Android invalido")
 
 def verify(folder,root):
     release_dir(folder)
@@ -63,6 +85,7 @@ def verify(folder,root):
         require(sorted(a["abis"])==sorted(abis),"ABI invalida")
         require(type(a["bytes"]) is int and 0<a["bytes"]==p.stat().st_size<=LIMITS[name],"tamanho invalido")
         sha=digest(p);require(sha==a["sha256"],"checksum invalido");checks[name]=sha
+        verify_apk_signature(p)
     require((folder/"release-notes.md").is_file(),"notas ausentes")
     lines=(folder/"checksums.sha256").read_text().splitlines()
     require(len(lines)==2 and set(lines)=={f"{sha}  {name}" for name,sha in checks.items()},"checksums invalidos")

@@ -23,7 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 @ConditionalOnProperty(name="app.updates.distribution.enabled",havingValue="true")
 public class DistribuicaoAtualizacaoService {
     static final String PREFIX="/atualizacoes/distribuicao/";
-    static final String CERT="5d048d46ef4d3c205e94fbde64656192307f70f655f36bb704a8f602142006f8";
+    static final String CERT="94acc46be73096c265c93ad15a1f3fafc673cfc3e8d7647ab7cd19f0a7abcaa8";
     private static final long MAX_APK=2147483647L;
     private final UsuarioRepository usuarios;
     private final ExclusaoContaRepository exclusoes;

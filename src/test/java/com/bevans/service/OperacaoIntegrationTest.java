@@ -1749,6 +1749,7 @@ class OperacaoIntegrationTest {
                 ()->assertFalse(pushes.confirmarEnvio(p)),
                 ()->assertEquals("CANCELADA",entregaRepo.findById(inicio.id).orElseThrow().estado),
                 ()->assertEquals("SEM_AUTORIZACAO",entregaRepo.findById(inicio.id).orElseThrow().resultado),
+                ()->assertFalse(pushes.confirmarEnvio(p)), // Retentativa não ressuscita o aviso antigo.
                 ()->assertTrue(pushes.confirmarEnvio(aviso)));
         }finally{dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());}
     }

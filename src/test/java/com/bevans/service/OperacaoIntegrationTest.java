@@ -1748,6 +1748,7 @@ class OperacaoIntegrationTest {
             assertAll("somente notificação pertinente deve ser enviada",
                 ()->assertFalse(pushes.confirmarEnvio(p)),
                 ()->assertEquals("CANCELADA",entregaRepo.findById(inicio.id).orElseThrow().estado),
+                ()->assertEquals("SEM_AUTORIZACAO",entregaRepo.findById(inicio.id).orElseThrow().resultado),
                 ()->assertTrue(pushes.confirmarEnvio(aviso)));
         }finally{dispositivos.revogar(c.aluno().getFirebaseUid(),d.instalacaoId());}
     }

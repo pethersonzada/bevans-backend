@@ -1740,6 +1740,7 @@ class OperacaoIntegrationTest {
             var p=new EntregaPushService.Pedido(inicio.id,inicio.notificacao.id,inicio.dispositivo.token,inicio.dispositivo.tokenHash,inicio.notificacao.titulo,inicio.notificacao.mensagem,1);
             assertTrue(pushes.confirmarEnvio(p));
             cancelamentoViagem.cancelar(id,c.dono().getFirebaseUid());
+            assertEquals("CANCELADA",viagemRepo.findById(id).orElseThrow().getStatus());
             distribuir();
             var cancelada=entregaRepo.findAll().stream().filter(e->e.dispositivo.id.equals(d.id())&&"VIAGEM_CANCELADA".equals(e.notificacao.tipo)&&id.equals(e.notificacao.contextoId)).findFirst().orElseThrow();
             cancelada.estado="ENVIANDO";cancelada.tentativas=1;cancelada.proximaTentativa=clock.instant().plusSeconds(120);entregaRepo.saveAndFlush(cancelada);

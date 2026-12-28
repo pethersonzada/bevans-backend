@@ -48,3 +48,9 @@ O outbox é gravado imediatamente, mas a latência da entrega depende da
 fila, worker e provedor. Nenhum HTTP Mapbox, nenhuma mudança nativa.
 Onboarding de permissões, lembretes locais e sugestão de partida ficam
 para a integração frontend. Sem deploy nesta etapa.
+
+### Validação do envio após cancelamento
+
+O worker reserva a entrega e confirma a autorização imediatamente antes de enviar ao provedor push. Para notificações `VIAGEM_INICIADA`, a confirmação exige que a viagem continue em `EM_ANDAMENTO`. Uma entrega reservada antes do cancelamento é marcada como `CANCELADA` com resultado `SEM_AUTORIZACAO`, inclusive em retentativas. O aviso terminal `VIAGEM_CANCELADA` continua elegível, sujeito às demais regras de autorização. A verificação ocorre no backend e não depende de o aplicativo estar aberto.
+
+Regressão: `OperacaoIntegrationTest#pushDeInicioReservadoAntesDoCancelamentoNaoPodeMaisSerEnviado`. O teste simula uma entrega já reservada, cancela a viagem e verifica a recusa do início e a autorização do aviso terminal.

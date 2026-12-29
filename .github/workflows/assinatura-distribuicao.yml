@@ -9,7 +9,7 @@ on:
     paths:
       - 'scripts/updates/**'
       - '.github/workflows/assinatura-distribuicao.yml'
-workflow_dispatch:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

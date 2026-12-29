@@ -9,8 +9,12 @@ on:
     paths:
       - 'scripts/updates/**'
       - '.github/workflows/assinatura-distribuicao.yml'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: assinatura-distribuicao-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   assinatura:
     runs-on: ubuntu-22.04
@@ -23,6 +27,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends apksigner aapt android-framework-res openjdk-17-jdk-headless
+      - name: Verificar disponibilidade das ferramentas Android
+        run: |
+          command -v apksigner
+          command -v aapt
+          java -version
       - name: Validar assinaturas com chave descartável
         env:
           BEVANS_TEST_REAL_APKSIGNER: '1'

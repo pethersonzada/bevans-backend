@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Recebe exclusivamente o bundle tar via stdin. Executado por comando SSH restrito."""
-import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+import base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
 from bevans_retention import (CHANNELS, Policy, MARGIN, lock, safe_root, safe_stat, number,
     capacity_config, prune, prune_locked, totals, audit, INCOMING, release_dir, require, fsync_dir)
 from pathlib import Path
@@ -52,6 +52,23 @@ def verify_apk_signature(path):
     require(len(signers)==1 and signers[0].startswith("Signer #1 certificate SHA-256 digest: ")
             and signers[0].rsplit(" ",1)[1].lower()==CERT,"certificado Android invalido")
 
+def verify_oracle_identity(path,manifest,public_key_sha,abis):
+    """Direct VM builds are explicitly labelled; never masquerade as a CI run."""
+    with zipfile.ZipFile(path) as apk:
+        name="assets/bevans-release.json"
+        require(apk.namelist().count(name)==1 and apk.getinfo(name).file_size<=8192,"identidade local ausente")
+        identity=json.loads(apk.read(name))
+        expected={"buildOrigin":"oracle-vm","channel":manifest["channel"],"commitSha":manifest["commitSha"],
+                  "runtimeId":manifest["runtimeId"],"publicKeySha256":public_key_sha}
+        require(identity==expected,"identidade local divergente")
+        libs={}
+        for item in apk.namelist():
+            pieces=item.split("/")
+            if len(pieces)==3 and pieces[0]=="lib" and pieces[2].endswith(".so"):
+                libs.setdefault(pieces[1],set()).add(pieces[2])
+        require(set(libs)==set(abis) and all(any("mapbox" in n.lower() for n in names) for names in libs.values()),"bibliotecas locais invalidas")
+        return libs["arm64-v8a"]
+
 def verify(folder,root):
     release_dir(folder)
     for name,limit in LIMITS.items():
@@ -76,6 +93,12 @@ def verify(folder,root):
     require(isinstance(m["notes"],str) and len(m["notes"].encode("utf-16-le"))//2<=12000
         and (folder/"release-notes.md").read_bytes()==m["notes"].encode("utf-8"),"notas divergentes")
     require(len(m["artifacts"])==2 and {a["variant"] for a in m["artifacts"]}=={"arm64","universal"},"variantes invalidas")
+    local="buildOrigin" in m
+    if local:
+        require(m["buildOrigin"]=="oracle-vm" and "provenance" not in m,"origem local invalida")
+        der=subprocess.check_output(["openssl","pkey","-pubin","-in",str(root/"manifest-public.pem"),"-outform","DER"])
+        key_sha=hashlib.sha256(der).hexdigest()
+    arm_libraries=[]
     checks={}
     for a in m["artifacts"]:
         variant=a["variant"];name="bevans-"+variant+".apk";p=folder/name
@@ -86,6 +109,8 @@ def verify(folder,root):
         require(type(a["bytes"]) is int and 0<a["bytes"]==p.stat().st_size<=LIMITS[name],"tamanho invalido")
         sha=digest(p);require(sha==a["sha256"],"checksum invalido");checks[name]=sha
         verify_apk_signature(p)
+        if local: arm_libraries.append(verify_oracle_identity(p,m,key_sha,abis))
+    if local: require(arm_libraries[0]==arm_libraries[1],"cobertura ARM64 divergente")
     require((folder/"release-notes.md").is_file(),"notas ausentes")
     lines=(folder/"checksums.sha256").read_text().splitlines()
     require(len(lines)==2 and set(lines)=={f"{sha}  {name}" for name,sha in checks.items()},"checksums invalidos")
@@ -195,6 +220,12 @@ def recover(root,channel,current,previous,minimum):
 def main():
     require(os.geteuid()==0,"requer executor restrito root")
     require(not ROOT.is_symlink() and ROOT.resolve()==ROOT,"root invalido")
+    if len(sys.argv)==3 and sys.argv[1]=="--verify-bundle":
+        safe_root(ROOT)
+        folder=Path(sys.argv[2])
+        require(folder.is_absolute() and folder.resolve()==folder,"diretorio invalido")
+        print("OK",*verify(folder,ROOT))
+        return
     cfg=json.loads(CONFIG.read_text())
     quota,reserve=cfg["quotaBytes"],cfg["reserveBytes"]
     policy=Policy.config(cfg.get("retention",{}))

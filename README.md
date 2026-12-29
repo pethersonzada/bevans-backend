@@ -213,3 +213,12 @@ Os contratos mais específicos estão em [`docs/`](https://github.com/pethersonz
 - Trate sinais de localização como dados sensíveis ao contexto: controle acesso, retenção e exposição.
 
 **Estado da documentação:** revisão de 30/11/2026 baseada no código publicado e nos contratos versionados. A lista de rotas é um panorama, não substitui a especificação da versão implantada. Alterações exclusivas da VM são sinalizadas separadamente; homologação real permanece necessária.
+
+
+## CI de distribuição privada Android
+
+O workflow [Verificar assinatura Android da distribuição privada](https://github.com/pethersonzada/bevans-backend/actions/workflows/assinatura-distribuicao.yml) **não publica APK**. Ele roda em PRs e pushes na `main` quando mudam `scripts/updates/**` ou o próprio workflow, instala ferramentas Android e executa testes de assinatura com chave descartável. Não contém a chave de produção e não substitui homologação de APK real.
+
+**Publicação:** o backend fornece contratos e serviços para a distribuição privada do BeVans. O APK é compilado, assinado e disponibilizado pela infraestrutura Oracle seguindo o [README do frontend](https://github.com/pethersonzada/bevans-frontend#publicação-android-padronizada-distribuição-privada) e seu runbook. Antes de liberar uma versão, conferir compatibilidade de manifesto, checksums, autenticação, certificado, `versionCode`, disponibilidade do endpoint e instalação de atualização em dispositivo.
+
+**Falhas:** bloquear a liberação se os testes de assinatura ou contrato falharem; preservar a versão anterior e verificar logs do serviço/manifesto sem expor tokens. Não criar GitHub Releases de APK neste repositório, não automatizar commits nem substituir certificados. Alterações em distribuição por PR, com autoria e committer `pethersonzada`.

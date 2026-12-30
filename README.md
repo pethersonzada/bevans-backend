@@ -227,3 +227,7 @@ O workflow [Verificar assinatura Android da distribuição privada](https://gith
 ## Operação de release e backup
 
 Este backend não publica APK Android. A distribuição do BeVans é privada na Oracle; o procedimento de Android está no [README do frontend](https://github.com/pethersonzada/bevans-frontend#publicação-android-padronizada-distribuição-privada). Os workflows deste backend validam testes, integração, assinatura da distribuição e ensaio de backup PostgreSQL. Não transformar um check em deploy automático. Antes de qualquer implantação do backend, preservar banco, configuração, credenciais de serviços e chave do manifesto separadamente do APK; confirmar restauração e seguir o runbook existente. Tokens, senhas e arquivos privados devem ficar no cofre privado do proprietário, nunca no Git.
+
+## Credenciais e continuidade de publicação
+
+Consulte [o procedimento de credenciais e recuperação](docs/credenciais-e-publicacao.md) e [AGENTS.md](AGENTS.md) antes de publicar ou migrar nomes de Secrets/Variables. Referências legadas permanecem compatíveis durante a transição. Nenhuma troca de chave ou remoção de credenciais faz parte da padronização de nomes.
